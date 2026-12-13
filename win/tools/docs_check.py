@@ -49,9 +49,12 @@ RELEASE_DOCS = [
     ("win/SERVICE.md", "docs/SERVICE.md"),
     ("win/DASHBOARD.md", "docs/DASHBOARD.md"),
     ("win/AGENT-INSTRUCTIONS.md", "docs/AGENT-INSTRUCTIONS.md"),
-    ("win/gfx1200/VALIDATE-GFX1200.md", "docs/VALIDATE-GFX1200.md"),
+    ("win/rdna4/VALIDATE-RDNA4.md", "docs/VALIDATE-RDNA4.md"),
+    ("win/rdna4/VALIDATE-GFX1200.md", "docs/VALIDATE-GFX1200.md"),   # the 0.4.5 name: points at VALIDATE-RDNA4.md
     ("win/SERVER.md", "docs/SERVER.md"),
     ("win/TERMS-OF-USE.md", "docs/TERMS-OF-USE.md"),
+    ("docs/LOOP.md", "docs/LOOP.md"),
+    ("docs/HC-CASCADE.md", "docs/HC-CASCADE.md"),
     ("win/model-licenses/index.md", "share/doc/radiance/model-licenses/index.md"),
     ("win/tools/stacks/README.md", "tools/STACKS.md"),
     ("win/licenses/THIRD-PARTY.md", "share/doc/radiance/third_party/THIRD-PARTY.md"),
@@ -79,8 +82,10 @@ PACKAGE_FILES = {
     "tools/pipe_proxy.py": "win/tools/pipe_proxy.py",
     "tools/reload-server.ps1": "win/tools/reload-server.ps1",
     "tools/support-report.ps1": "win/tools/support-report.ps1",
-    # The RX 9060 (gfx1200) validation kit (its guide is docs/VALIDATE-GFX1200.md, a release document).
-    "tools/validate-gfx1200.ps1": "win/gfx1200/validate-gfx1200.ps1",
+    # The RDNA4 consumer-card validation kit (its guide is docs/VALIDATE-RDNA4.md, a release document),
+    # and its 0.4.5 name, which runs it with the same arguments.
+    "tools/validate-rdna4.ps1": "win/rdna4/validate-rdna4.ps1",
+    "tools/validate-gfx1200.ps1": "win/rdna4/validate-gfx1200.ps1",
     "tools/goose/LICENSE.txt": None,
     "libexec/brilliance/support-v1.json": "win/support/contract/v1/policy.json",
     "libexec/brilliance/hfget.ps1": "win/libexec/hfget.ps1",
@@ -94,6 +99,10 @@ PACKAGE_FILES = {
     "share/doc/radiance/model-licenses": "win/model-licenses",
     "share/radiance": None,
     "share/radiance/recipes": None,
+    # The Looper's plugin home (docs/LOOP.md): its qwen4exp_fp8 build and loopk, from the build.
+    "share/radiance-looper": None,
+    # ERNIE-5.5's plugin home (plugin/ernie55): libr4d_ernie55, from the build.
+    "share/radiance-ernie55": None,
     "profiles": "win/profiles",
     "bin": None,
     "tools": None,
@@ -103,7 +112,7 @@ BIN_NAMES = {
     "radiance.exe", "radiance.map", "brl-stacks.exe", "rad-export", "rad-export.cmd", "rad-convert.exe",
     "amdhip64_7.dll", "amd_comgr.dll", "rocm_kpack.dll", "libomp.dll", "avcodec-62.dll",
     "avformat-62.dll", "avutil-60.dll", "swresample-6.dll", "swscale-9.dll",
-    "device_test.exe",   # the GPU package's gfx1200 validation kit runs it
+    "device_test.exe",   # the GPU package's RDNA4 validation kit runs it
 }
 
 # Internal material: (pattern, what it is). Matched against each line, case-sensitive.
@@ -252,6 +261,8 @@ def check_tick(root, doc, n, tok, rep):
         return
     if t.startswith("share/radiance/") and not t.startswith("share/radiance/recipes"):
         return
+    if t.startswith("share/radiance-looper/") or t.startswith("share/radiance-ernie55/"):
+        return
     if t.startswith("share/radiance/recipes/"):
         # The build installs data/recipes as share/radiance/recipes (win/cmake/RadWindows.cmake),
         # so a recipe a document names must be one in data/recipes.
@@ -312,7 +323,7 @@ REFERENCE_DOC = "REFERENCE.md"
 # the tools are built from), less the test and repro trees, which configure tests, not the product.
 ENV_C_TREES = ("core", "libr4d", "libhalo", "libr3d", "libquant", "libavx", "libref", "arch", "plugin",
                "win/device", "win/os", "win/compat", "win/diag", "tools")
-ENV_C_SKIP_DIRS = ("repro", "tests", "ktq_tests", "investigations", "fixtures")  # ktq_tests: radiance-ktq's vendored test harness (RAD_TEST_*)
+ENV_C_SKIP_DIRS = ("repro", "tests", "investigations", "fixtures")  # "tests" also skips radiance-ktq's vendored test harness (plugin/ktq/common/tests, RAD_TEST_*)
 ENV_TEST_TREES = ("tests", "win/tests")
 # The Windows scripts a user, an operator or a developer runs; the CMake files the build reads;
 # the shipped Python tools.
@@ -326,7 +337,7 @@ SCRIPTS = {
     "serve-pipe.ps1": "win/tools/serve-pipe.ps1",
     "reload-server.ps1": "win/tools/reload-server.ps1",
     "hfget.ps1": "win/libexec/hfget.ps1",
-    "validate-gfx1200.ps1": "win/gfx1200/validate-gfx1200.ps1",
+    "validate-rdna4.ps1": "win/rdna4/validate-rdna4.ps1",
 }
 # serve.ps1's own libraries (-Update and the notice; user/settings.json and -Setup): their parameters
 # are serve.ps1's, but the variables they read are listed like the scripts'.

@@ -37,7 +37,7 @@
 #include "sched/draft_depth.h"       /* --draft-depth adaptive: the stop rule */
 #include "sample/vocab_view.h"
 #include "runtime/rank_barrier.h"
-#include "pipe_tokens.h"
+#include "pipe_tokens.h"  // PP2XTP2: hugypufy
 #include "text/tokenizer.h"
 #include "format/radfile.h"
 #include "format/table_copy.h"
@@ -60,7 +60,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
-#include <unordered_map>
+#include <unordered_map>  // PP2XTP2: hugypufy
 
 namespace rad {
 
@@ -87,7 +87,7 @@ struct VocabWindow; /* sample/sampler.h */
 struct WeightFootprint;   /* place/planner.h */
 
 struct EngineMemoryTestAccess;
-struct PipeTokens;   /* core/pipe_tokens.h: the pipeline-parallel prototype's token relay */
+struct PipeTokens;   /* PP2XTP2 (hugypufy): core/pipe_tokens.h: the pipeline-parallel prototype's token relay */
 
 class RouteTrace;
 
@@ -1251,7 +1251,7 @@ private:
      * first stage, which takes the last stage's tokens in place of its own, 2 the last, which
      * gives them -- looked for at the first step with a logit row; negative when it cannot serve
      * one. */
-    int  pipe_role();
+    int  pipe_role();  // PP2XTP2: hugypufy
     int                         pipe_role_ = -1;
     std::unique_ptr<PipeTokens> pipe_tok_;
     /* Brilliance (0.4.2): the stages' control on Windows (arch/common/rad_pipe_link.h): this
@@ -1514,7 +1514,7 @@ private:
     int  ckpt_stage_open();
     /* Before a step: a step with a checkpoint inside it arms every rank's Ctx
      * (Ctx::set_ckpt_snap); every other step disarms them. */
-    int  ckpt_stage_arm(const RadBatch* b, const StepPlan& plan);
+    int  ckpt_stage_arm(const RadBatch* b, const StepPlan& plan);  // PP2XTP2: hugypufy
     /* A tree drafter (rad_drafter_tree), driven on the card only: ADV_BTAKE takes its parents,
      * ADV_COMPACT moves the accepted path's K and V after the acceptance, and ADV_CTXTREE stages
      * the context pass by that path. */

@@ -111,14 +111,15 @@ for d in "$S"/arch/*/ "$S"/plugin/*/; do
   # not compared: the tree's home has no copy of it. A device library there is built with the
   # others below.
   case "$d" in
-    # The KTQ bundle also makes qwen4_ktq on host builds, where ktqi itself is absent.
-    "$S"/plugin/ktqi/)
+    # The KTQ bundle (radiance-ktq, plugin/ktq: named for the project, not a plugin) makes ktqi,
+    # qwen4_ktq and bailing_ktq. A host build makes qwen4_ktq, where ktqi itself is absent.
+    "$S"/plugin/ktq/)
       in_tree_home ktqi || in_tree_home qwen4_ktq || continue ;;
     "$S"/plugin/*)
       name=$(basename "$d")
       if ! in_tree_home "$name"; then
         # The KTQ directory also builds the Qwen4 architecture on host-only configurations.
-        [ "$name" = ktqi ] && in_tree_home qwen4_ktq || continue
+        [ "$name" = ktq ] && in_tree_home qwen4_ktq || continue
       fi
       is_dev "$name" && continue ;;
   esac
@@ -137,8 +138,8 @@ PP="$P"
 # Brilliance: on Windows the HIP compiler arrives through HIPCXX (above), not on the command line.
 HIPX=""
 [ -n "$HIPC" ] && [ -z "$WIN" ] && HIPX="-DCMAKE_HIP_COMPILER=$HIPC"
-build_one() {   # build_one DIR JOBS -- configure and build one plugin directory
-  d=$1; n=$(basename "$d")
+build_one() {   # build_one DIR JOBS [HOME] -- configure and build one plugin directory (installed under HOME, default $H)
+  d=$1; n=$(basename "$d"); home=${3:-$H}
   extra="$CCXX"
   is_dev "$n" && extra="$extra $HIPX -DRAD_GPU_TARGETS=$HIPT
                         -DRAD_HIP_VOPD_REPEATABLE=$VOPD"
@@ -147,7 +148,7 @@ build_one() {   # build_one DIR JOBS -- configure and build one plugin directory
   case "$d" in plugin/*) [ -n "$HIPC" ] && extra="$extra $HIPX" ;; esac
   # shellcheck disable=SC2086
   run "$W/logs/$n.configure.log" cmake -S "$S/$d" -B "$W/b/$n" -G "$GEN" \
-      -DCMAKE_PREFIX_PATH="$PP" -DCMAKE_INSTALL_PREFIX="$P" -DRAD_PLUGIN_INSTALL_HOME="$H" $extra
+      -DCMAKE_PREFIX_PATH="$PP" -DCMAKE_INSTALL_PREFIX="$P" -DRAD_PLUGIN_INSTALL_HOME="$home" $extra
   run "$W/logs/$n.build.log" cmake --build "$W/b/$n" -j "$2"
 }
 install_one() {   # install_one DIR
@@ -220,6 +221,28 @@ for so in "$H"/kernels/*.$SO; do
     fail "$n declares a different vocabulary out of tree (diff $W/schemas.*.$n.txt)"
 done
 say "2. same schemas"
+
+# Brilliance: libr4d_ernie55 (plugin/ernie55, RadianceErnie55's ERNIE-5.5 library) ships in a plugin home of its
+# own (radiance_home_ernie55 in the tree, share/radiance-ernie55 in a package), never in the stock one compared
+# above. With the tree's HIP compiler it is built against the installed package into a home of its own here,
+# and that home must hold the same files as the tree's, each declaring the same vocabulary.
+E="$B/radiance_home_ernie55"
+if [ -n "$HIPC" ] && [ -f "$E/kernels/libr4d_ernie55.$SO" ]; then
+  EH="$W/ernie55home"
+  say "building plugin/ernie55/libr4d_ernie55 against the installed package, into a home of its own"
+  build_one plugin/ernie55/libr4d_ernie55 "$J" "$EH"
+  install_one plugin/ernie55/libr4d_ernie55
+  [ "$(sets "$E")" = "$(sets "$EH")" ] ||
+    fail "the ERNIE-5.5 home differs out of tree: in-tree $(sets "$E" | tr '\n' ' '); out of tree $(sets "$EH" | tr '\n' ' ')"
+  for so in "$EH"/kernels/*.$SO; do
+    n=$(basename "$so")
+    "$B/bin/rad-schemas" "$E/kernels/$n" > "$W/schemas.tree.$n.txt"
+    "$B/bin/rad-schemas" "$so" > "$W/schemas.oot.$n.txt"
+    cmp -s "$W/schemas.tree.$n.txt" "$W/schemas.oot.$n.txt" ||
+      fail "$n declares a different vocabulary out of tree (diff $W/schemas.*.$n.txt)"
+  done
+  say "2b. the ERNIE-5.5 home: the same plugins and schemas out of tree"
+fi
 
 # 3. The same registration, from each home alone. No card: the test must not depend on one, and
 # must not touch one a server is using.

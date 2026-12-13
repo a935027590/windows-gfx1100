@@ -14,10 +14,10 @@
 #   fast     every test with none of slow, gpu, oot, perf, e2e, kbench or parity, set at the end
 #            of this file: the inner loop (`ctest --preset fast`, or `ctest -L fast`)
 #
-# Brilliance: arch/common/rad_block_moe_q.h reads plugin/ktqi's header-only KTQ expert contract and
+# Brilliance: arch/common/rad_block_moe_q.h reads the ktqi plugin's header-only KTQ expert contract and
 # bank (rad_abi carries the path for plugins); the tests that compile architectures without linking
 # rad_abi find them here, with the build's arch/ include root the bank's <arch/rad_arch.h> names.
-include_directories(${CMAKE_SOURCE_DIR}/plugin/ktqi/ktqimport/include ${CMAKE_SOURCE_DIR}/plugin/ktqi/ktq_arch
+include_directories(${CMAKE_SOURCE_DIR}/plugin/ktq/common/ktqimport/include ${CMAKE_SOURCE_DIR}/plugin/ktq/common/ktq_arch
                     ${CMAKE_BINARY_DIR}/rad_include)
 
 # The tests named in RAD_TESTS_NO_CORE below do not link rad_core: they supply
@@ -245,6 +245,7 @@ set(RAD_TEST_CPU_BUDGET_arch_test 15)  # every plugin's graph declared; ~10.8 s 
 set(RAD_TEST_CPU_BUDGET_device_test 30)  # on a card, the paging and remap cases spin in stream waits: ~10 s; with no card (the image's test stage) they copy, write and compare on the host: 17-19 s
 set(RAD_TEST_CPU_BUDGET_glm5next_test 20)  # GLM-5.3-Flash's graphs and op schemas: ~4.8 s built by GCC 16, ~10.1 s by GCC 14 (the image's Ubuntu)
 set(RAD_TEST_CPU_BUDGET_museglimmer_test 10)  # Muse Glimmer's trunk and tower graphs and steps: ~2 s built by GCC 14
+set(RAD_TEST_CPU_BUDGET_ernie55_test 40)  # Brilliance: ERNIE-5.5's graphs plus the prefill lint sweep (TP1/2/4 x pipe x span x experts, over 300 step lints): 13.0 s alone (2026-12-12; 4.8-5.0 s before the sweep, 10.1-11.7 s at -j 32)
 if(WIN32)
   # Brilliance: built by AMD clang 24 with LLVM's libomp, quant_ggml_test spends ~24.0 s of CPU alone
   # on the machine (its four threads busy for the whole 6.3 s run; measured 2026-11-16), which leaves
@@ -890,6 +891,16 @@ foreach(t arch_test breeze_arch_test glm5next_test deepseek41_test ernie55_test 
     add_dependencies(${t} libref)
   endif()
 endforeach()
+# Brilliance: the ERNIE tests read ERNIE's ops from libr4d_ernie55 (plugin/ernie55) ahead of libr4d, as its
+# profiles load them (tests/plugin_loader.h, load_ernie55_schemas).
+if(TARGET libr4d_ernie55)
+  foreach(t ernie55_test ernie55_ffn_test ernie55_attn_test ernie55_dspark_test)
+    if(TARGET ${t})
+      add_dependencies(${t} libr4d_ernie55)
+    endif()
+  endforeach()
+  target_compile_definitions(shipped_plugins_test PRIVATE RAD_TEST_HAS_LIBR4D_ERNIE55=1)
+endif()
 if(TARGET libavx AND TARGET glm5next_test)
   add_dependencies(glm5next_test libavx)
 endif()
@@ -1804,6 +1815,7 @@ if(WIN32)
 endif()
 
 
+include(${CMAKE_SOURCE_DIR}/arch/qwen4exp_fp8/loop/tests/loop_tests.cmake)   # LOOP: docs/LOOP.md
 # ================================================================== tiers
 #
 # `fast` goes on every test registered above that carries none of slow, gpu, oot, perf, e2e and

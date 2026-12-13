@@ -1,4 +1,5 @@
 import { json } from "./dashboard.js";
+import { termButton } from "./glossary.js";
 
 function add(parent, tag, text = "", className = "") {
   const node = document.createElement(tag);
@@ -162,6 +163,7 @@ if (mount) {
   meter.setAttribute("aria-hidden", "true");
   const label = add(meterButton, "span");
   add(meterButton, "span", "Details", "hint");
+  termButton(mount, "sandbox");
   const dialog = add(document.body, "dialog", "", "context-xray");
   dialog.setAttribute("aria-labelledby", "context-xray-title");
   const header = add(dialog, "div", "", "panel-head");

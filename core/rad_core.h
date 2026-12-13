@@ -428,6 +428,9 @@ public:
     /* The most words one request hands the plugin (rad_declare_plugin_words,
      * RadBatch::plugin_words); 0 when the plugin reads none. */
     int64_t plugin_words = 0;
+    /* Brilliance: the plugin reads each row's reasoning phase (rad_declare_reasoning_rows,
+     * abi/rad_reasoning_rows.h). Off: the core builds no mask and tracks no interval. */
+    bool reasoning_rows = false;
 
     /* Runtime LoRA (core/lora/), empty unless the engine was started with adapters enabled. */
     std::vector<LoraIssueSite> lora_sites;
@@ -1143,6 +1146,21 @@ struct Request {
     std::vector<int32_t> prompt;
     std::vector<int32_t> output;
     SamplingParams       sp;
+    /* Brilliance (the Radiance Looper's HC-Cascade, abi/rad_reasoning_rows.h): the generated-
+     * token interval inside the reasoning span, for a program that reads rows' reasoning phase.
+     * Committed tokens only, so a rejected draft cannot move its boundaries. The scheduler calls
+     * note_reasoning with each committed token, before it is appended, only for such a program. */
+    int64_t              reasoning_start = -1;
+    int64_t              reasoning_end = -1;
+    ReasoningCount       reasoning_state;
+    void note_reasoning(int32_t token) {
+        if (!sp.reasoning.known()) return;
+        if (output.empty()) reasoning_state.start(sp.reasoning);
+        const auto i = (int64_t)output.size();
+        reasoning_state.push(sp.reasoning, token);
+        if (reasoning_state.inside() && reasoning_start < 0) reasoning_start = i;
+        if (reasoning_state.st == ReasoningCount::Done && reasoning_end < 0) reasoning_end = i;
+    }
     int32_t              max_tokens = 0;
     std::vector<std::string> stop;
     /* Generate past the end-of-text token, up to max_tokens, so the output length is fixed (for

@@ -185,7 +185,11 @@ $("open-goose-settings").addEventListener("click", () => {
   settingsStatus("Reading Goose settings…");
   void loadSettings();
 });
-gooseSettings.addEventListener("close", () => { ++settingsRequest; $("open-goose-settings").focus(); });
+gooseSettings.addEventListener("close", () => {
+  if (gooseSettings.open) return;
+  ++settingsRequest;
+  if (document.activeElement === document.body) $("open-goose-settings").focus();
+});
 gooseMode.addEventListener("change", describeMode);
 gooseProvider.addEventListener("change", () => void loadSettings(gooseProvider.value));
 $("goose-mode-form").addEventListener("submit", (event) => {

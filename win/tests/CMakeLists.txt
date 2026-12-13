@@ -51,6 +51,15 @@ add_test(NAME serve_hip_probe_test
                  -File "${CMAKE_CURRENT_SOURCE_DIR}/serve_hip_probe_test.ps1")
 set_tests_properties(serve_hip_probe_test PROPERTIES LABELS unit TIMEOUT 120)
 
+# Issue #22: serve.ps1's card probe and tools\stop-server.ps1, each in a hidden PowerShell with its
+# output to files (as the validation kit runs them), start a stand-in radiance that carries the
+# internet zone mark (a package unpacked from a downloaded ZIP) without waiting on a hidden security
+# warning. .cmd stand-ins; no card, and the HIP runtime is never loaded. Skips (77) without NTFS streams.
+add_test(NAME zone_mark_launch_test
+         COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+                 -File "${CMAKE_CURRENT_SOURCE_DIR}/zone_mark_launch_test.ps1")
+set_tests_properties(zone_mark_launch_test PROPERTIES LABELS unit TIMEOUT 150 SKIP_RETURN_CODE 77)
+
 # radiance's own subcommands for what the scripts compiled into PowerShell before (issue #7):
 # --list-cards with no card shown (count 0), its --out/--for-pid file; --send-ctrl-break's command
 # line, and a real Ctrl-Break through tools\stop-server.ps1 to a stand-in in a hidden console of its
@@ -223,6 +232,16 @@ if(RAD_PYTHON3)
   add_test(NAME pipe_proxy_test
            COMMAND ${RAD_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/pipe_proxy_test.py)
   set_tests_properties(pipe_proxy_test PROPERTIES LABELS unit TIMEOUT 60)
+  # The Desktop Dashboard, host only (no radiance, no network): package.ps1's Dashboard file list covers
+  # every module it imports and every asset its page loads; Discover's Hub filter, caps, cache and fit
+  # hints against recorded Hub answers (its browser arm runs only with BRILLIANCE_COMPOSER_TEST_CHROME);
+  # profile fit hints, load progress and plain-language load failures, and the new-user help in the page
+  # (fit badges, the first-run card, glossary terms, Help; browser arm also needs the variable).
+  foreach(test dashboard_package_files_test dashboard_discover_test dashboard_qol_test)
+    add_test(NAME ${test} COMMAND ${RAD_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/${test}.py)
+    set_tests_properties(${test} PROPERTIES LABELS unit TIMEOUT 120
+      ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
+  endforeach()
 endif()
 
 # serve.ps1 -Update and the launch notice (win\libexec\update.ps1) against fake releases served from

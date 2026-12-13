@@ -765,7 +765,7 @@ int Ctx::issue_lora(rad_op h, const RadOperand* opd, int n_opd, int64_t n) {
 
 /* The last op this rank's thread issued: what a null handle is reported after, since the handle
  * itself names nothing (found wanted by the pipeline-parallel prototype's first step). */
-static thread_local rad_op g_last_issued_op = 0;
+static thread_local rad_op g_last_issued_op = 0;  // PP2XTP2: hugypufy
 
 int Ctx::issue_body(rad_op h, const RadOperand* opd, int n_opd, int64_t n) {
     const auto t_iss0 = g_dbg_issue ? std::chrono::steady_clock::now()
@@ -777,7 +777,7 @@ int Ctx::issue_body(rad_op h, const RadOperand* opd, int n_opd, int64_t n) {
     if (h == RAD_NULL_HANDLE || (size_t)h >= plans_.size())
         fatal_issue(h, n, "the plugin issued a handle declare never returned. An op that did not "
                           "resolve is RAD_NULL_HANDLE and becomes an error exactly here");
-    g_last_issued_op = h;
+    g_last_issued_op = h;  // PP2XTP2: hugypufy
 
     OpPlan& p = plans_[h];
 
@@ -1634,7 +1634,7 @@ int Ctx::abort_step_msg(rad_op h, int status, std::string what) {
 }
 
 void Ctx::fatal_issue(rad_op h, int64_t n, const char* why) const {
-    if (h == RAD_NULL_HANDLE || (size_t)h >= plans_.size() || !plans_[h].info) {
+    if (h == RAD_NULL_HANDLE || (size_t)h >= plans_.size() || !plans_[h].info) {  // PP2XTP2: hugypufy
         const OpInfo* pv = g_last_issued_op && (size_t)g_last_issued_op < plans_.size()
                               ? plans_[g_last_issued_op].info : nullptr;
         fatal("rad_issue: op handle %u at n=%lld, the issue after op '%s' {%s}: %s", (unsigned)h,

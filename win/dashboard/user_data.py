@@ -87,7 +87,8 @@ def load_json(path, default, *, versions=(1,)):
 
 class UserData:
     defaults = {
-        "preferences": {"view": "chat", "welcome_hidden": False, "theme": "dark", "model_scan": {}},
+        "preferences": {"view": "chat", "welcome_hidden": False, "theme": "dark", "model_scan": {},
+                        "discover_hidden": False},
         "models": {"selected": None, "recent": []},
         "workspaces": {"selected": "", "recent": []},
     }
@@ -134,6 +135,14 @@ class UserData:
         with disk_lock(self.folder):
             prefs = self.load("preferences")
             prefs["welcome_hidden"] = hidden
+            store_json(self.folder / "preferences.json", prefs)
+
+    def set_discover_hidden(self, hidden):
+        if type(hidden) is not bool:
+            raise ValueError("Choose whether to show Discover.")
+        with disk_lock(self.folder):
+            prefs = self.load("preferences")
+            prefs["discover_hidden"] = hidden
             store_json(self.folder / "preferences.json", prefs)
 
     def set_scan(self, settings):

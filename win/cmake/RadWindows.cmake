@@ -12,7 +12,7 @@ include_guard(GLOBAL)
 
 # Brilliance's own release: what the package name carries. The project() version stays radiance's,
 # the release this tree was taken from.
-set(BRILLIANCE_VERSION "0.4.5" CACHE INTERNAL "Brilliance's release")
+set(BRILLIANCE_VERSION "0.4.6" CACHE INTERNAL "Brilliance's release")
 # The upstream revision the port is on, as `git describe --tags` names it, and its commit; an upstream
 # merge moves it. Since the merge of upstream's main at 855c1b07 (2026-11-28) it is past v2.3.0.
 # The upstream release and exact commit integrated by the Windows build.
@@ -258,7 +258,8 @@ endmacro()
 set(BRL_HOST_ABI_HEADERS
   ${CMAKE_SOURCE_DIR}/abi/rad_builder.h
   ${CMAKE_SOURCE_DIR}/abi/rad_runtime.h
-  ${CMAKE_SOURCE_DIR}/abi/rad_device.h)
+  ${CMAKE_SOURCE_DIR}/abi/rad_device.h
+  ${CMAKE_SOURCE_DIR}/abi/rad_reasoning_rows.h)
 set_property(DIRECTORY ${CMAKE_SOURCE_DIR} APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BRL_HOST_ABI_HEADERS})
 set(BRL_HOST_FUNCS "")
 foreach(h ${BRL_HOST_ABI_HEADERS})
@@ -501,7 +502,7 @@ function(brl_windows_finalize)
   # radiance-exl3: upstream's NOTICE names it (and exllamav3, MIT) for the out-of-tree exl3i plugin;
   # win/licenses/radiance-exl3.NOTICE (installed with that directory above) keeps radiance-exl3's
   # notice and exllamav3's MIT text, which NOTICE lacks.
-  # radiance-ktq (0.4.1): plugin/ktqi's ktqi kernels, vendored from keptn42's radiance-ktq (Apache-2.0;
+  # radiance-ktq (0.4.1): the ktqi kernels (plugin/ktq), vendored from keptn42's radiance-ktq (Apache-2.0;
   # its routed-expert rows derive from radiance-exl3, its trellis decode from exllamav3, MIT). Its own
   # LICENSE, NOTICE and exllamav3 text are copied into win/licenses (radiance-ktq.*) and ship with it.
   # THE WINDOWS CONTRACT TESTS (win/tests), beside the tree's own; before the pass below, so their

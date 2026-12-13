@@ -99,7 +99,7 @@ try {
   await evalPage($('nav a[href="#models"]') + ".click()");
   await wait(() => evalPage("!" + $("#models") + ".hidden"), "Local Models before Welcome");
   await evalPage($("#open-welcome") + ".click()");
-  assert.equal(await evalPage($("#welcome-start") + ".textContent"), "Start in Sandbox");
+  assert.equal(await evalPage($("#welcome-start") + ".textContent"), "Get started");
   await wait(() => evalPage("!" + $("#welcome-hide") + ".disabled"), "Welcome preference available");
   await evalPage($("#welcome-hide") + ".click()");
   await wait(async () => (await get("/api/preferences")).preferences.welcome_hidden, "persisted Welcome preference");
@@ -128,6 +128,14 @@ try {
   await press("Escape");
   await wait(() => evalPage("!" + $("#goose-settings") + ".open"), "closed Goose settings");
 
+  const focusAfterClose = await evalPage(`new Promise(resolve => {
+    const dialog = ${$("#goose-settings")};
+    dialog.showModal();
+    dialog.addEventListener('close', () => resolve(document.activeElement.id), { once: true });
+    dialog.close();
+    ${$("#prompt")}.focus();
+  })`);
+  assert.equal(focusAfterClose, "prompt", "settings close stole composer focus");
   await type("/");
   await wait(() => evalPage($(".composer-options") + ".textContent.includes('/daily')"), "native slash commands")
     .catch(async error => {

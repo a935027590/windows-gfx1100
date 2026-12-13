@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 const [chrome, url, profile, firstChat, secondChat, only] = process.argv.slice(2);
 // Every step starts from its own page state, so one can run alone (dashboard_races_test.py's
 // DASHBOARD_RACE_STEPS), for example to show each one fails on the code before the fix.
-const steps = new Set((only || "scan,estimate,history,sandbox,view").split(","));
+const steps = new Set((only || "scan,picker,review,estimate,history,sandbox,status,view").split(","));
 const browser = spawn(chrome, [
   "--headless", "--disable-gpu", "--disable-gpu-compositing", "--disable-software-rasterizer",
   "--disable-crash-reporter", "--disable-background-networking", "--disable-component-update",
@@ -106,6 +106,13 @@ try {
         }
       }
       if (window.__chat && address.startsWith("/api/chat?")) return window.__chat(await real(input, init));
+      if (address === "/api/download-review") return Response.json({ files: [], free_bytes: 1024,
+        destination: "fixture", confirmation: "test" });
+      if (window.__engine && address === "/api/status") {
+        const status = await (await real(input, init)).json();
+        return Response.json({ ...status, ...window.__engine });
+      }
+      if (window.__engine && address === "/api/stop") return Response.json({ generation: 2 });
       return real(input, init);
     };
   })()`);
@@ -129,6 +136,52 @@ try {
     await wait(() => evalPage($("#scan-settings") + ".open"), "Scan settings on Local Models");
     await evalPage($("#scan-settings") + ".close()");
     await wait(() => evalPage("document.activeElement.id === 'scan-settings-open'"), "focus back on the opener");
+  }
+
+  if (steps.has("picker")) {
+    await go("#models", "models");
+    await evalPage($("#scan-settings-open") + ".click()");
+    await wait(() => evalPage($("#scan-settings") + ".open"), "scan settings");
+    const folder = JSON.stringify(join(profile, "..", "workspace"));
+    await evalPage(`${$("#scan-folders")}.value = ${folder}; ${$("#choose-scan-folder")}.click()`);
+    await wait(() => evalPage("!" + $("#use-picker-folder") + ".disabled"), "valid folder");
+    const edit = (value) => evalPage(`${$("#folder")}.value = ${value};
+      ${$("#folder")}.dispatchEvent(new Event('input', { bubbles: true }))`);
+    await edit("'new path'");
+    assert(await evalPage($("#use-picker-folder") + ".disabled"));
+    assert.equal(await evalPage($("#folder-list") + ".childElementCount"), 0);
+    await edit(folder);
+    await hold("^/api/browse");
+    await evalPage($("#folder-form") + ".requestSubmit()");
+    await wait(() => held("^/api/browse"), "held folder");
+    await edit("'newer path'");
+    await release("^/api/browse");
+    await delay(250);
+    assert.equal(await evalPage($("#folder") + ".value"), "newer path");
+    assert(await evalPage($("#use-picker-folder") + ".disabled"));
+    await evalPage(`${$("#picker")}.close(); ${$("#scan-settings")}.close()`);
+  }
+
+  if (steps.has("review")) {
+    await go("#models", "models");
+    await evalPage($('[data-filter="all"]') + ".click()");
+    const absent = $('#model-list [data-profile="absent"]');
+    await wait(() => evalPage(`Boolean(${absent})`), "absent profile");
+    await evalPage(absent + ".click()");
+    await wait(() => evalPage("!" + $("#review-download") + ".disabled"), "review available");
+    await hold("^/api/download-review");
+    await evalPage($("#review-download") + ".click()");
+    await wait(() => held("^/api/download-review"), "held review");
+    await go("#chat", "chat");
+    await release("^/api/download-review");
+    await wait(() => evalPage("!" + $("#review-download") + ".disabled"), "review settled");
+    assert.equal(await evalPage($("#download") + ".open"), false);
+    await go("#models", "models");
+    await evalPage($("#review-download") + ".click()");
+    await wait(() => evalPage($("#download") + ".open"), "review opens in Models");
+    await go("#chat", "chat");
+    assert.equal(await evalPage($("#download") + ".open"), false);
+    await go("#models", "models");
   }
 
   if (steps.has("estimate")) {
@@ -248,6 +301,41 @@ try {
     await wait(async () => (await evalPage(streamed)) === "Streaming token " + await evalPage("window.__chatTick") ||
       (await evalPage(streamed)) !== later.text, "transcript catches up on return");
     await evalPage("window.__chat = null");
+  }
+
+  if (steps.has("status")) {
+    await go("#models", "models");
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
+    await evalPage(`window.__engine = { stage: 'ready', ready: true, can_stop: true, can_start: false,
+      generation: 1, active: { title: 'Tiny', port: 8111, requested_buses: [] },
+      client_api: { base_url: 'fixture', model: 'tiny' }, engine_version: 'test', log: 'fixture' }`);
+    await wait(() => evalPage("!" + $("#client-api") + ".hidden"), "connected API");
+    assert(await evalPage("document.documentElement.scrollWidth <= innerWidth"));
+    await evalPage(`window.__changes = 0; new MutationObserver(() => window.__changes++)
+      .observe(${$("#connection")}, { childList: true })`);
+    await delay(2300);
+    assert.equal(await evalPage("window.__changes"), 0);
+    await hold("^/api/status$");
+    await wait(() => held("^/api/status$"), "old poll");
+    await evalPage($("#stop") + ".click()");
+    await wait(() => evalPage("window.__log.some(entry => entry.address === '/api/stop')"), "stop");
+    await release("^/api/status$");
+    await wait(() => evalPage("!" + $("#stop") + ".disabled"), "stop settled");
+    assert.equal(await evalPage("window.__log.filter(entry => ['/api/status','/api/stop'].includes(entry.address)).at(-1).address"), "/api/status");
+    await evalPage("window.__engine.download = { can_cancel: true }");
+    await wait(() => evalPage("!" + $("#cancel-download") + ".disabled"), "progress");
+    await hold("^/api/status$");
+    await wait(() => held("^/api/status$"), "next poll");
+    await release("^/api/status$", true);
+    await wait(() => evalPage($("#connection") + ".textContent === 'Desktop offline'"), "offline");
+    for (const selector of ["#client-api", "#connected-version", "#log-section", "#download-progress"]) {
+      assert(await evalPage($(selector) + ".hidden"), selector);
+    }
+    await evalPage("window.__engine = { stage: 'failed', message: 'Radiance exited. See the server log.' }");
+    await wait(() => evalPage($("#connection") + ".textContent === 'Radiance failed'"), "failure state");
+    assert.match(await evalPage($("#chat-engine-status") + ".textContent"), /Radiance exited/);
+    await evalPage("window.__engine = null");
+    await page.send("Emulation.clearDeviceMetricsOverride");
   }
 
   if (steps.has("view")) {

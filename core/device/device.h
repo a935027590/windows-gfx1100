@@ -501,7 +501,7 @@ struct DeviceBackend {
     void*   (*alloc_host_readonly)(int64_t bytes);
     /* ---- Brilliance (0.4.2, the 2xTP2 pipeline prototype): see rad_dev_map_shared. Null on a
      * backend that cannot pin a named section; the call is then refused. */
-    void*   (*map_shared)(const char* name, int64_t bytes, int* created);
+    void*   (*map_shared)(const char* name, int64_t bytes, int* created);  // PP2XTP2: Brilliance
 };
 
 

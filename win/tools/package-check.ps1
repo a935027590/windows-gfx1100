@@ -152,17 +152,17 @@ $want = 'bin\brl-stacks.exe', 'bin\radiance.map', 'bin\rad-convert.exe', 'bin\ra
 $rootFiles = @(Get-ChildItem -LiteralPath $root -File -Force | ForEach-Object Name)
 $expectedRoot = @('Brilliance Desktop.exe', 'Brilliance Server.cmd', 'serve.ps1', 'README.txt', 'MANIFEST.json')
 # The GPU package (0.4.5 on) is one package for gfx1201 and gfx1200: MANIFEST lists both chips, names
-# no variant (the separate gfx1200 preview ZIP is retired), and it carries the RX 9060 validation kit
-# and the device test the kit runs.
+# no variant (the separate gfx1200 preview ZIP is retired), and it carries the RDNA4 validation kit
+# (RX 9060 and RX 9070 series), its 0.4.5 names, and the device test the kit runs.
 if (Test-Path -LiteralPath (Join-Path $root 'MANIFEST.json')) {
   $pm = [IO.File]::ReadAllText((Join-Path $root 'MANIFEST.json')) | ConvertFrom-Json
   if ($pm.PSObject.Properties['variant']) { Result $false "MANIFEST names a package variant ($($pm.variant)); one package covers every chip" }
   if ("$($pm.package)" -notlike '*-cpu') {
     $chips = @($pm.toolchain.gpu_targets)
     Result ((@($chips | Sort-Object) -join ';') -eq 'gfx1200;gfx1201') "GPU targets in MANIFEST: $($chips -join ', ')"
-    $kit = @('docs\VALIDATE-GFX1200.md', 'tools\validate-gfx1200.ps1', 'bin\device_test.exe')
+    $kit = @('docs\VALIDATE-RDNA4.md', 'tools\validate-rdna4.ps1', 'docs\VALIDATE-GFX1200.md', 'tools\validate-gfx1200.ps1', 'bin\device_test.exe')
     $noKit = @($kit | Where-Object { -not (Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf) })
-    Result ($noKit.Count -eq 0) "gfx1200 validation kit and device test present$(if ($noKit.Count) { '; missing: ' + ($noKit -join ', ') })"
+    Result ($noKit.Count -eq 0) "RDNA4 validation kit and device test present$(if ($noKit.Count) { '; missing: ' + ($noKit -join ', ') })"
   }
 }
 Result (-not (Compare-Object $expectedRoot $rootFiles)) "package root files ($($rootFiles -join ', '))"

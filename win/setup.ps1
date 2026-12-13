@@ -182,11 +182,16 @@ $git = Get-Command git.exe -ErrorAction SilentlyContinue
 if ($git) { Say-Ok ((& git.exe --version) -join '') } else { Say-Bad 'git is not on PATH' }
 
 Say-Step 'AMD driver'
-$r9700 = @(Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'R9700' })
-if ($r9700.Count -eq 0) { Say-Warn 'no Radeon AI PRO R9700 present (fine for a host-only build)' }
+# Any RDNA4 card: gfx1201 (Radeon AI PRO R9700 and R9600 cards, the RX 9070 series) or gfx1200 (the RX
+# 9060 series), by the name Windows gives it.
+$rdna4 = @(Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match '(?i)\bR9[0-9]00\b|\bRX\s*90[67]0' })
+if ($rdna4.Count -eq 0) { Say-Warn 'no RDNA4 card (Radeon AI PRO R9700, RX 9070 or RX 9060 series) present (fine for a host-only build)' }
 else {
-  $drv = (Get-PnpDeviceProperty -InstanceId $r9700[0].InstanceId -KeyName DEVPKEY_Device_DriverVersion -ErrorAction SilentlyContinue).Data
-  Say-Info ("{0} x Radeon AI PRO R9700, driver {1}" -f $r9700.Count, $drv)
+  $chips = @($rdna4 | ForEach-Object { if ($_.FriendlyName -match '(?i)RX\s*9060') { 'gfx1200' } else { 'gfx1201' } })
+  $drv = (Get-PnpDeviceProperty -InstanceId $rdna4[0].InstanceId -KeyName DEVPKEY_Device_DriverVersion -ErrorAction SilentlyContinue).Data
+  Say-Info ("{0} x RDNA4: {1}; driver {2}" -f $rdna4.Count, ((@(for ($i = 0; $i -lt $rdna4.Count; $i++) { "$($rdna4[$i].FriendlyName) ($($chips[$i]))" })) -join ', '), $drv)
+  $missing = @($chips | Sort-Object -Unique | Where-Object { $GpuTargets -notcontains $_ })
+  if ($missing.Count) { Say-Warn "this machine has a $($missing -join ' and ') card, which -GpuTarget $($GpuTargets -join ',') leaves out" }
   if ($drv -and ([version]$drv -lt $MinDriver)) { Say-Warn "driver $drv is older than $MinDriver (idle VRAM is moved to system RAM) and than $TestedDriver, the tested driver; update it" }
   elseif ($drv -and ([version]$drv -lt $TestedDriver)) { Say-Warn "driver $drv is older than $TestedDriver, the driver this release is tested on and needs; update it" }
   else { Say-Ok "driver new enough (tested on $TestedDriver)" }

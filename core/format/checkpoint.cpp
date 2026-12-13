@@ -120,6 +120,18 @@ static void flatten_json(const Json& j, const std::string& prefix, MetaOwn* out)
     }
 }
 
+/* Brilliance: the last directory separator of a checkpoint path. Windows takes either separator:
+ * cut at '/' alone, a backslash path to a model file (C:\m\model.safetensors) made the checkpoint's
+ * directory "." and its config.json, tokenizer.json and tokenizer_config.json were looked up in the
+ * working directory (the backslash pitfall of rad-convert, 2026-12-06). */
+static size_t last_path_sep(const std::string& p) {
+#if defined(_WIN32)
+    return p.find_last_of("/\\");
+#else
+    return p.find_last_of('/');
+#endif
+}
+
 /* Read a checkpoint JSON file through the container size and depth bounds so a malformed or
  * oversized file never builds an unbounded DOM. */
 static int read_checkpoint_json(const std::string& path, Json* out, std::string* why = nullptr) {
@@ -1597,7 +1609,7 @@ int Checkpoint::open_sgm() {
         tensors_.push_back(std::move(v));
     }
     meta_.arch = "sdxl";
-    const size_t slash = path_.find_last_of('/');
+    const size_t slash = last_path_sep(path_);
     meta_.name = slash == std::string::npos ? path_ : path_.substr(slash + 1);
     meta_.kv("sdxl.prediction", vpred ? "v" : "eps");
     meta_.kv("sdxl.zero_snr", zsnr ? "1" : "0");
@@ -1784,7 +1796,7 @@ int Checkpoint::open_esrgan(bool torch) {
     }
     meta_.arch = "esrgan";
     meta_.set("radiance.text", "none");   /* pixels in, pixels out: no vocab */
-    const size_t slash = path_.find_last_of('/');
+    const size_t slash = last_path_sep(path_);
     meta_.name = slash == std::string::npos ? path_ : path_.substr(slash + 1);
     meta_.kv("esrgan.scale", std::to_string((1ll << ups) / unshuffle));
     meta_.kv("esrgan.unshuffle", std::to_string(unshuffle));
@@ -1894,7 +1906,7 @@ int Checkpoint::open_realplksr(bool torch) {
     }
     meta_.arch = "realplksr";
     meta_.set("radiance.text", "none");
-    const size_t slash = path_.find_last_of('/');
+    const size_t slash = last_path_sep(path_);
     meta_.name = slash == std::string::npos ? path_ : path_.substr(slash + 1);
     meta_.kv("plk.scale", std::to_string(scale));
     meta_.kv("plk.blocks", std::to_string(blocks));
@@ -2212,7 +2224,7 @@ int Checkpoint::open_dat(bool torch) {
 
     meta_.arch = "dat";
     meta_.set("radiance.text", "none");
-    const size_t slash = path_.find_last_of('/');
+    const size_t slash = last_path_sep(path_);
     meta_.name = slash == std::string::npos ? path_ : path_.substr(slash + 1);
     meta_.kv("dat.scale", std::to_string(scale));
     meta_.kv("dat.embed", std::to_string(embed));
@@ -3458,7 +3470,7 @@ int Checkpoint::open(const std::string& path) {
     path_ = path;
     const bool gguf = path.size() > 5 && path.compare(path.size() - 5, 5, ".gguf") == 0;
     dir_ = path;
-    const size_t slash = path.find_last_of('/');
+    const size_t slash = last_path_sep(path);
     auto ends = [&](const char* s) {
         const size_t n = std::strlen(s);
         return path.size() > n && path.compare(path.size() - n, n, s) == 0;

@@ -108,7 +108,7 @@
 server:
   host: 127.0.0.1
   port: 8000
-  kernels: libr4d
+  kernels: libr4d_ernie55,libr4d
   process-per-card: true
   ppc-pin-limit-gib: 100
 scheduler:

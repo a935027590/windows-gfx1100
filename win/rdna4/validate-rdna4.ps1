@@ -1,28 +1,32 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Brilliance: the RX 9060 (gfx1200) validation kit. Checks this package on one Radeon RX 9060 series
-  card (gfx1200) and writes one report to attach to a GitHub issue. It never posts anything.
+  Brilliance: the RDNA4 consumer-card validation kit. Checks this package on one Radeon RX 9060 series
+  (gfx1200) or RX 9070 series (gfx1201) card and writes one report to attach to a GitHub issue. It
+  never posts anything.
 .DESCRIPTION
   The package's GPU code is built for gfx1201 (Radeon AI PRO R9700, RX 9070 series) and gfx1200 (RX
-  9060 series, a preview the maintainers cannot run). This kit is for RX 9060 owners: it checks the
-  gfx1200 half on their card. Run it from the unzipped package (docs\VALIDATE-GFX1200.md walks
-  through it):
+  9060 series). The maintainers run it on Radeon AI PRO R9700 cards only, so a report from an RX 9060
+  or an RX 9070 card is what tells the next release what works there. Run it from the unzipped
+  package (docs\VALIDATE-RDNA4.md walks through it):
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File tools\validate-gfx1200.ps1 -Model <minicpm5-2b-iq8r.rad>
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\validate-rdna4.ps1 -Model <minicpm5-2b-iq8r.rad>
+
+  tools\validate-gfx1200.ps1, the 0.4.5 name, runs this script with the same arguments.
 
   The steps, in order, each printed as one line "RESULT <step> pass|fail|skip [note]":
 
     preflight   the package, Windows, the driver and the cards; refuses while a Brilliance or
                 test process is running (one GPU process per card)
     cards       radiance --list-cards: the HIP runtime's devices and their PCI buses; picks the
-                card (-Bus, or the only discrete card)
+                card (-Bus, or the only discrete card), and names it and its VRAM from Windows
     target      rad-info --plugins on that card: the card's architecture must be one this
                 package was built for (MANIFEST.json, toolchain.gpu_targets), and every kernel
                 plugin must be built for it. A CARD THE PACKAGE IS NOT BUILT FOR STOPS THE KIT
-                HERE: its kernels cannot run there, so nothing more is run on it. On a gfx1201
-                card the kit says it is for RX 9060 owners and runs the same steps as a general
-                check of the package on that card, with nothing to file for gfx1200
+                HERE: its kernels cannot run there, so nothing more is run on it. The card is then
+                sorted: an RX 9060 series card (gfx1200) and an RX 9070 series card (gfx1201, not a
+                Radeon AI PRO) are results to file; on a Radeon AI PRO card, the maintainers' own,
+                the same steps run as a general check of the package, with nothing to file
     device_test bin\device_test.exe -perf_: the device layer (memory, copies, streams, events)
     selftest    bin\r4d_selftest.exe, named cases only (--case), one at a time, each checked
                 with --which first; never its default catalogue
@@ -31,13 +35,19 @@
     chat        one chat request to it
     stop        tools\stop-server.ps1: Ctrl-Break, then the log must end "radiance exit status 0".
                 Nothing is ever ended by force
+    qwen4_model, qwen4_chat, qwen4_stop
+                the same three for Qwen4-35B-A3B on a 16 GB card (serve.ps1 qwen4-35b-1card-16g
+                -Model <-Qwen4Model>), the recommended model for these cards. Skipped without
+                -Qwen4Model, on a card with less than 16 GB, and on a machine with less than 32 GB
+                of RAM
 
   Without -Model the model, chat and stop steps are skipped (the kit downloads nothing).
   The report (report.md, beside every step's log in -Out) holds the results and the system details
-  (GPU, driver, Windows build, package version, CPU, RAM), with personal paths, the user and computer
-  names, e-mail and IP addresses, and anything shaped like a token or key replaced. At the end the
-  kit prints how to file it: a prefilled new-issue link (the "gfx1200 validation" form) and a
-  gh issue create command, for you to run yourself. It offers them only for a gfx1200 card.
+  (GPU, its VRAM, driver, Windows build, package version, CPU, RAM), with personal paths, the user and
+  computer names, e-mail and IP addresses, and anything shaped like a token or key replaced. At the
+  end the kit prints how to file it: a prefilled new-issue link (the "gfx1200 validation" form for an
+  RX 9060, the "RX 9070 validation" form for an RX 9070) and a gh issue create command, for you to
+  run yourself. It offers none for a Radeon AI PRO card.
 
   Exit status: 0 every step that ran passed; 1 a step failed; 2 the package is not built for the
   card's architecture, nothing was run on it; 3 refused before starting (a running process, no card,
@@ -51,8 +61,11 @@
 .PARAMETER Model
   The MiniCPM5-2B IQ8R container (minicpm5-2b-iq8r.rad, 3.04 GiB) for the model step. Without it
   the model, chat and stop steps are skipped.
+.PARAMETER Qwen4Model
+  The Qwen4-35B-A3B IQ4R-V4 + DFlash2 container (qwen4-35b-a3b-iq4r-v4-df2.rad, 39.85 GiB) for the
+  qwen4 steps on a 16 GB card. Without it those steps are skipped.
 .PARAMETER Port
-  The loopback port the model step serves on (default 8000). It must be free.
+  The loopback port the model steps serve on (default 8000). It must be free.
 .PARAMETER Out
   The folder for the report and the logs (default user\validation\<date-time> in the package).
 .PARAMETER IgnoreOtherProcesses
@@ -67,6 +80,7 @@
 param(
   [string]$Bus = '',
   [string]$Model = '',
+  [string]$Qwen4Model = '',
   [int]$Port = 8000,
   [string]$Out = '',
   [int]$StepTimeoutMin = 20,
@@ -79,7 +93,9 @@ $Pkg = Split-Path -Parent $PSScriptRoot
 $BinDir = Join-Path $Pkg 'bin'
 $Home_ = Join-Path $Pkg 'share\radiance'
 $IssueRepo = 'adamczhang/Brilliance'
-$IssueForm = 'gfx1200-validation.yml'
+# The issue form for each kind of card that has one (.github/ISSUE_TEMPLATE in the repository).
+$IssueForms = @{ rx9060 = 'gfx1200-validation.yml'; rx9070 = 'rx9070-validation.yml' }
+$CardLabels = @{ rx9060 = 'RX 9060 series (gfx1200)'; rx9070 = 'RX 9070 series (gfx1201)'; pro = 'Radeon AI PRO (gfx1201)' }
 # The named r4d_selftest cases: the ten attn_prefill_h256 rows whose split check depends on the
 # card's size, then one of each common kind (norms, GEMMs, embedding, attention, routing, logits).
 $Cases = @(
@@ -125,6 +141,10 @@ function Initialize-Scrub {
   if ($Model) {
     Add-Scrub (Split-Path -Parent $Model) '<model folder>'
     Add-Scrub ((Split-Path -Parent $Model) -replace '\\', '/') '<model folder>'
+  }
+  if ($Qwen4Model) {
+    Add-Scrub (Split-Path -Parent $Qwen4Model) '<model folder>'
+    Add-Scrub ((Split-Path -Parent $Qwen4Model) -replace '\\', '/') '<model folder>'
   }
   Add-Scrub $env:USERNAME '<user>' -Word
   Add-Scrub $env:COMPUTERNAME '<computer>' -Word
@@ -210,7 +230,8 @@ function Get-Overall {
 }
 function Write-Report {
   $r = New-Object Text.StringBuilder
-  [void]$r.AppendLine('# RX 9060 (gfx1200) validation report')
+  $what = $(if ($script:Kind) { $CardLabels[$script:Kind] } else { 'RDNA4' })
+  [void]$r.AppendLine("# Brilliance validation report: $what")
   [void]$r.AppendLine('')
   $fails = @($script:Results | Where-Object { $_.Verdict -eq 'fail' }).Count
   $passes = @($script:Results | Where-Object { $_.Verdict -eq 'pass' }).Count
@@ -244,20 +265,25 @@ function Add-Excerpt([string]$title, [string]$text) { if ($text) { $script:Excer
 
 function Show-Issue {
   $f = $script:Facts
-  # A run on another chip is a general check of the package, not a gfx1200 result: no issue.
-  if ($script:Arch -and $script:Arch -ne 'gfx1200') {
+  # A Radeon AI PRO card is the maintainers' own: a general check of the package, nothing to file.
+  # A card that stopped before it was sorted has nothing to file either.
+  $form = $(if ($script:Kind) { $IssueForms[$script:Kind] })
+  if (-not $form) {
     Write-Host ''
     Write-Host "validate: the report is $script:ReportPath"
-    Write-Host "validate: this card is $script:Arch, so this was a general check of the package on it, not a gfx1200 result: there is nothing to file with the gfx1200 validation form."
+    if ($script:Kind -eq 'pro') {
+      Write-Host "validate: this card is a $($CardLabels['pro']) card, the maintainers' own, so this was a general check of the package on it: there is nothing to file."
+    }
     return
   }
-  $title = "gfx1200 validation: $(Get-Overall) on $($f['GPU']), Brilliance $($f['Package version'])"
+  $prefix = $(if ($script:Kind -eq 'rx9060') { 'gfx1200 validation' } else { 'RX 9070 validation' })
+  $title = "${prefix}: $(Get-Overall) on $($f['GPU']), Brilliance $($f['Package version'])"
   $summary = (@($script:Results | ForEach-Object { "$($_.Step): $($_.Verdict)" }) -join "`n")
   $q = @(
-    "template=$IssueForm",
+    "template=$form",
     "title=$([uri]::EscapeDataString((Protect-Text $title)))",
     "package=$([uri]::EscapeDataString((Protect-Text ([string]$f['Package']))))",
-    "gpu=$([uri]::EscapeDataString((Protect-Text ([string]$f['GPU']))))",
+    "gpu=$([uri]::EscapeDataString((Protect-Text ("$($f['GPU']) ($($f['Card VRAM']))"))))",
     "driver=$([uri]::EscapeDataString((Protect-Text ([string]$f['AMD driver']))))",
     "windows=$([uri]::EscapeDataString((Protect-Text ([string]$f['Windows']))))",
     "summary=$([uri]::EscapeDataString((Protect-Text $summary)))"
@@ -272,12 +298,168 @@ function Show-Issue {
   Write-Host "     gh issue create --repo $IssueRepo --title `"$((Protect-Text $title) -replace '"', "'")`" --body-file `"$script:ReportPath`""
 }
 
+# The display adapter on a PCI bus, from Windows: its name, its driver version and its VRAM (the
+# driver's HardwareInformation.qwMemorySize; Win32_VideoController's AdapterRAM stops at 4 GiB).
+function Get-CardInfo([int]$bus) {
+  $info = [pscustomobject]@{ Name = ''; Driver = ''; VramGiB = 0.0 }
+  try {
+    foreach ($d in @(Get-PnpDevice -Class Display -PresentOnly -ErrorAction Stop)) {
+      $loc = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_LocationInfo -ErrorAction SilentlyContinue).Data)"
+      if ($loc -notmatch '^PCI bus (\d+),' -or [int]$Matches[1] -ne $bus) { continue }
+      $info.Name = "$($d.FriendlyName)"
+      $info.Driver = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_DriverVersion -ErrorAction SilentlyContinue).Data)"
+      $drv = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_Driver -ErrorAction SilentlyContinue).Data)"
+      if ($drv) {
+        $mem = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Control\Class\$drv" -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize'
+        if ($mem -is [byte[]] -and $mem.Length -ge 8) { $mem = [BitConverter]::ToUInt64($mem, 0) }
+        if ($mem) { $info.VramGiB = [math]::Round([double]$mem / 1GB, 1) }
+      }
+      break
+    }
+  } catch { }
+  return $info
+}
+
+# The VRAM already in use on the card on a PCI bus (the desktop, browsers, games, other programs), in
+# GiB, from Windows' GPU adapter memory counters; each adapter's LUID is mapped to its bus through
+# D3DKMT. $null when it cannot be read.
+function Get-CardUsedGiB([int]$bus) {
+  try {
+    if (-not ('BrlKmt' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class BrlKmt {
+  [StructLayout(LayoutKind.Sequential)] struct OpenLuid { public uint Low; public int High; public uint Adapter; }
+  [StructLayout(LayoutKind.Sequential)] struct Query { public uint Adapter; public int Type; public IntPtr Data; public uint Size; }
+  [DllImport("gdi32.dll")] static extern int D3DKMTOpenAdapterFromLuid(ref OpenLuid o);
+  [DllImport("gdi32.dll")] static extern int D3DKMTQueryAdapterInfo(ref Query q);
+  [DllImport("gdi32.dll")] static extern int D3DKMTCloseAdapter(ref uint h);
+  public static int Bus(uint low, int high) {
+    OpenLuid o = new OpenLuid(); o.Low = low; o.High = high;
+    if (D3DKMTOpenAdapterFromLuid(ref o) != 0) return -1;
+    IntPtr p = Marshal.AllocHGlobal(12);
+    try {
+      Query q = new Query(); q.Adapter = o.Adapter; q.Type = 6; q.Data = p; q.Size = 12;
+      return D3DKMTQueryAdapterInfo(ref q) == 0 ? Marshal.ReadInt32(p) : -1;
+    } finally { Marshal.FreeHGlobal(p); uint h = o.Adapter; D3DKMTCloseAdapter(ref h); }
+  }
+}
+'@
+    }
+    $sum = 0.0; $seen = $false
+    foreach ($c in @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -ErrorAction Stop)) {
+      if ("$($c.Name)" -notmatch '^luid_0x([0-9a-f]{8})_0x([0-9a-f]{8})_phys_0$') { continue }
+      $high = [Convert]::ToInt32($Matches[1], 16); $low = [Convert]::ToUInt32($Matches[2], 16)
+      if ([BrlKmt]::Bus($low, $high) -eq $bus) { $sum += [double]$c.DedicatedUsage; $seen = $true }
+    }
+    if ($seen) { return [math]::Round($sum / 1GB, 2) }
+  } catch { }
+  return $null
+}
+# Which kind of RDNA4 card: rx9060 (gfx1200), pro (a Radeon AI PRO / Radeon PRO gfx1201 card, the
+# maintainers'), rx9070 (any other gfx1201 card: the RX 9070, 9070 XT and 9070 GRE).
+function Get-CardKind([string]$arch, [string]$name) {
+  if ($arch -eq 'gfx1200') { return 'rx9060' }
+  if ($arch -eq 'gfx1201') {
+    if ($name -match '(?i)AI PRO|Radeon\s*\(TM\)\s*PRO|Radeon PRO|\bR9[0-9]00') { return 'pro' }
+    return 'rx9070'
+  }
+  return ''
+}
+
+# Serve one profile on the card, send it one chat request, stop it: three results, <prefix>model,
+# <prefix>chat and <prefix>stop (the first two without a prefix are MiniCPM's model and chat).
+function Test-ModelServe([string]$prof, [string]$file, [string]$prefix, [string]$tag, [int]$maxTokens, [int]$readyS) {
+  $mStep = $(if ($prefix) { "${prefix}_model" } else { 'model' })
+  $cStep = $(if ($prefix) { "${prefix}_chat" } else { 'chat' })
+  $sStep = $(if ($prefix) { "${prefix}_stop" } else { 'stop' })
+  $srvLog = Join-Path $Out "server$tag.log"
+  $listening = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+  if ($listening.Count) {
+    Add-Result $mStep fail "port $Port is in use; pass a free one with -Port"
+    foreach ($s in $cStep, $sStep) { Add-Result $s skip 'no server' }
+    return
+  }
+  $serve = Join-Path $Pkg 'serve.ps1'
+  $psExe = Join-Path $PSHOME 'powershell.exe'
+  $startLog = Join-Path $Out "serve-start$tag.log"
+  $env:BRILLIANCE_NO_UPDATE_CHECK = '1'
+  $rc = Invoke-Step $psExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $serve, $prof,
+                             '-Model', $file, '-Bus', "$($pick.Bus)", '-Port', "$Port", '-Background', '-Log', $srvLog, '-NoPrompt') $startLog
+  if ($null -eq $rc) { Stop-Stuck $mStep }
+  $startText = Read-Log $startLog
+  $srvPid = 0
+  foreach ($l in ($startText -split "`r?`n")) { if ($l.Trim() -match '^\d+$') { $srvPid = [int]$l.Trim() } }
+  if ($rc -ne 0 -or -not $srvPid) {
+    Add-Result $mStep fail "serve.ps1 $prof exit $rc, no server process"
+    Add-Excerpt "serve.ps1 $prof (start)" (Get-Tail $startLog 30)
+    Add-Excerpt "$prof server log (the end)" (Get-Tail $srvLog 40)
+    foreach ($s in $cStep, $sStep) { Add-Result $s skip 'no server' }
+    return
+  }
+  $base = "http://127.0.0.1:$Port"
+  $ready = $false
+  # Whatever goes wrong from here on, the stop below still runs: never leave the server behind.
+  try {
+    $t0 = Get-Date
+    while (((Get-Date) - $t0).TotalSeconds -lt $readyS) {
+      if (-not (Get-Process -Id $srvPid -ErrorAction SilentlyContinue)) { break }
+      try { $h = Invoke-WebRequest -UseBasicParsing -Uri "$base/health" -TimeoutSec 5; if ($h.StatusCode -eq 200) { $ready = $true; break } } catch { }
+      Start-Sleep -Seconds 2
+    }
+    $loadS = [int]((Get-Date) - $t0).TotalSeconds
+    $srv = Read-Log $srvLog
+    if ($srv -match 'device\(s\) \[([^\]]+)\]') { $script:Facts['Server devices'] = $Matches[1] }
+    if ($ready) { Add-Result $mStep pass "$prof listening after $loadS s" }
+    else { Add-Result $mStep fail "$prof not ready after $loadS s$(if (-not (Get-Process -Id $srvPid -ErrorAction SilentlyContinue)) { '; the server exited' })" }
+    if ($ready) {
+      try {
+        $models = Invoke-RestMethod -Uri "$base/v1/models" -TimeoutSec 30
+        $mid = "$(@($models.data)[0].id)"
+        $body = @{ model = $mid; temperature = 0; max_tokens = $maxTokens
+                   messages = @(@{ role = 'user'; content = 'In one short sentence: what is the capital of France?' }) } | ConvertTo-Json -Depth 5
+        $c0 = Get-Date
+        $resp = Invoke-RestMethod -Method Post -Uri "$base/v1/chat/completions" -ContentType 'application/json' -Body $body -TimeoutSec 600
+        $chatS = [math]::Round(((Get-Date) - $c0).TotalSeconds, 1)
+        $answer = "$(@($resp.choices)[0].message.content)".Trim()
+        $toks = "$($resp.usage.completion_tokens)"
+        $script:Facts["Chat answer$tag"] = ($answer -replace '\s+', ' ')
+        if ($answer) { Add-Result $cStep pass "$toks tokens in $chatS s$(if ($answer -notmatch 'Paris') { '; the answer does not name Paris' })" }
+        else { Add-Result $cStep fail 'an empty answer' }
+      } catch {
+        Add-Result $cStep fail "the request failed: $($_.Exception.Message)"
+      }
+    } else { Add-Result $cStep skip 'the server was not ready' }
+  } catch {
+    Add-Result $cStep fail "the kit stopped on an error: $($_.Exception.Message)"
+  }
+  # Stop: Ctrl-Break through the package's stop script, then wait. Never ended by force.
+  $stopLog = Join-Path $Out "stop$tag.log"
+  $rc = Invoke-Step $psExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Pkg 'tools\stop-server.ps1'), '-ProcessId', "$srvPid", '-WaitS', '180') $stopLog
+  if ($null -eq $rc) { Stop-Stuck $sStep }
+  $tries = 0
+  while ((Get-Process -Id $srvPid -ErrorAction SilentlyContinue) -and $tries -lt 30) { Start-Sleep -Seconds 2; $tries++ }
+  $srv = Read-Log $srvLog
+  $exitLine = @($srv -split "`r?`n" | Where-Object { $_ -match 'radiance exit status' }) | Select-Object -Last 1
+  $alive = [bool](Get-Process -Id $srvPid -ErrorAction SilentlyContinue)
+  if (-not $alive -and $exitLine -match 'radiance exit status 0\b') { Add-Result $sStep pass 'Ctrl-Break; radiance exit status 0' }
+  elseif ($alive) {
+    Add-Result $sStep fail "the server (pid $srvPid) is still running after Ctrl-Break; left running, never ended by force"
+    Say "The server (process $srvPid) did not stop. Do not end it by force: run tools\stop-server.ps1 -ProcessId $srvPid again, or restart Windows."
+  } else { Add-Result $sStep fail "the log ends: $exitLine" }
+  Add-Excerpt "$prof server log (the start report)" ((@($srv -split "`r?`n" | Where-Object { $_ -match '^serve:|device|kernel plugin|model |listening|warn|W |E ' } | Select-Object -First 40)) -join "`n")
+  Add-Excerpt "$prof server log (the end)" (Get-Tail $srvLog 15)
+  Add-Excerpt "stop-server.ps1 ($prof)" (Get-Tail $stopLog 10)
+}
+
 # ================================================================== the steps
 if (-not (Test-Path -LiteralPath (Join-Path $Pkg 'MANIFEST.json'))) { throw "no MANIFEST.json in ${Pkg}: run this from tools\ of the unzipped package" }
 if (-not $Out) { $Out = Join-Path $Pkg ('user\validation\' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 New-Item -ItemType Directory -Force $Out | Out-Null
 if ($Model) { $Model = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Model) }
+if ($Qwen4Model) { $Qwen4Model = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Qwen4Model) }
 $script:ReportPath = Join-Path $Out 'report.md'
 Initialize-Scrub
 Say "logs and the report go to $Out"
@@ -289,11 +471,19 @@ $man = [IO.File]::ReadAllText((Join-Path $Pkg 'MANIFEST.json')) | ConvertFrom-Js
 $tcm = $man.toolchain
 $wants = @($(if ($tcm.PSObject.Properties['gpu_targets'] -and $tcm.gpu_targets) { @($tcm.gpu_targets) } else { "$($tcm.gpu_target)" -split '[;, ]+' }) | Where-Object { $_ })
 $script:Arch = ''
+$script:Kind = ''
 $script:Facts['Package'] = "$($man.package)"
 $script:Facts['Package version'] = "$($man.brilliance)"
 $script:Facts['Package GPU targets'] = ($wants -join ', ')
 $script:Facts['Package source commit'] = "$($man.source_commit)"
 $script:Facts['HIP runtime'] = "$($man.hip_runtime)"
+# Whether the package's files carry the internet zone mark (unpacked with Explorer from a downloaded
+# ZIP, not unblocked). serve.ps1 and stop-server.ps1 start radiance with no zone check since issue
+# #22, where a 0.4.5 launcher's hidden security warning stalled the model step; the line tells a report
+# from such a package apart.
+$motw = $null
+try { $motw = Get-Item -LiteralPath (Join-Path $BinDir 'radiance.exe') -Stream Zone.Identifier -ErrorAction Stop } catch { }
+$script:Facts['Internet zone mark'] = $(if ($motw) { 'yes (bin\radiance.exe carries Zone.Identifier: the ZIP was not unblocked before unpacking)' } else { 'no' })
 $os = Get-CimInstance Win32_OperatingSystem
 $script:Facts['Windows'] = "$($os.Caption) $($os.Version) (build $($os.BuildNumber))"
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
@@ -304,7 +494,6 @@ $script:Facts['Display adapters'] = (@($vcs | ForEach-Object { "$($_.Name) (driv
 $amd = @($vcs | Where-Object { $_.Name -match 'Radeon' -and $_.Name -notmatch 'Graphics$' })
 $script:Facts['GPU'] = $(if ($amd.Count) { "$($amd[0].Name)" } else { 'no discrete Radeon found' })
 $script:Facts['AMD driver'] = $(if ($amd.Count) { "$($amd[0].DriverVersion)" } else { '' })
-if ($wants -notcontains 'gfx1200') { Say "note: this package is built for $($wants -join ', '), not gfx1200; the kit checks the card against that" }
 $busy = @(Get-Process -Name radiance, r4d_selftest, device_test, rad-info, rad-kbench -ErrorAction SilentlyContinue)
 if ($busy.Count -and $IgnoreOtherProcesses) {
   Say "note: running beside $($busy.Count) other process(es) (-IgnoreOtherProcesses): $((@($busy | ForEach-Object { "$($_.Name) $($_.Id)" })) -join ', ')"
@@ -316,6 +505,7 @@ if ($busy.Count -and $IgnoreOtherProcesses) {
 }
 if ($StepTimeoutMin -lt 1) { throw '-StepTimeoutMin is at least 1' }
 if ($Model -and -not (Test-Path -LiteralPath $Model -PathType Leaf)) { throw "-Model ${Model}: no such file" }
+if ($Qwen4Model -and -not (Test-Path -LiteralPath $Qwen4Model -PathType Leaf)) { throw "-Qwen4Model ${Qwen4Model}: no such file" }
 Add-Result preflight pass "$($man.package), $($script:Facts['GPU'])"
 
 # ---- cards
@@ -351,6 +541,15 @@ if ($Bus) {
 if (-not $pick) { $script:Overall = 'NOT RUN'; Write-Report; Show-Issue; exit 3 }
 $ord = "$($pick.Index)"
 $script:Facts['Card checked'] = "PCI bus $($pick.Bus), HIP device $ord"
+# Name the card on that bus from Windows, not the first Radeon it lists.
+$card = Get-CardInfo $pick.Bus
+if (-not $card.Name -and $amd.Count -eq 1) { $card.Name = "$($amd[0].Name)"; $card.Driver = "$($amd[0].DriverVersion)" }
+if ($card.Name) { $script:Facts['GPU'] = $card.Name }
+if ($card.Driver) { $script:Facts['AMD driver'] = $card.Driver }
+$script:Facts['Card VRAM'] = $(if ($card.VramGiB) { '{0:N1} GiB' -f $card.VramGiB } else { 'not reported' })
+$used = Get-CardUsedGiB $pick.Bus
+$script:Facts['Card VRAM in use before the checks'] = $(if ($null -ne $used) { '{0:N2} GiB (the desktop and other programs on this card)' -f $used } else { 'not read' })
+if ($null -ne $used) { Say ('{0:N2} GiB of this card is already in use (the desktop, browsers, other programs) before anything starts' -f $used) }
 Add-Result cards pass "PCI bus $($pick.Bus), HIP device $ord"
 
 # ---- target
@@ -377,14 +576,19 @@ if ($wants -notcontains $arch) {
   $script:Overall = 'WRONG CARD'
   Write-Report
   Say "STOP: the card on PCI bus $($pick.Bus) is $arch. This package's GPU code is for $($wants -join ' and ') only and cannot run on it."
-  Say "There is nothing to report for gfx1200 from this machine. The report is $script:ReportPath"
+  Say "There is nothing to file from this card. The report is $script:ReportPath"
   exit 2
 }
 $script:Arch = $arch
-if ($arch -ne 'gfx1200') {
-  # The same package runs on this chip, so the steps below are a valid check of it here; they say
-  # nothing about gfx1200, and the kit offers no issue for it.
-  Say "note: this card is $arch. This kit is for RX 9060 (gfx1200) owners; on this card it runs the same steps as a general check of the package, and there is nothing to file for gfx1200."
+$script:Kind = Get-CardKind $arch "$($script:Facts['GPU'])"
+$script:Facts['Card kind'] = $(if ($script:Kind) { $CardLabels[$script:Kind] } else { $arch })
+if ($script:Kind -eq 'pro') {
+  # The maintainers' card: the steps below are a valid check of the package here, with nothing to file.
+  Say "note: this card is a $($CardLabels['pro']) card, the maintainers' own. The kit runs the same steps as a general check of the package, and there is nothing to file."
+} elseif ($script:Kind -eq 'rx9070' -and "$($script:Facts['GPU'])" -notmatch '(?i)RX\s*9070') {
+  Say "note: Windows names this gfx1201 card '$($script:Facts['GPU'])', not an RX 9070; the kit treats it as an RX 9070 series card. Say which card it is when you file the report."
+} else {
+  Say "this card is an $($CardLabels[$script:Kind]) card$(if ($card.VramGiB) { " with $($card.VramGiB) GiB" })"
 }
 if ($badPlugins.Count) {
   Add-Result target fail "kernel plugins built for another target: $($badPlugins -join ', ')"
@@ -438,93 +642,31 @@ foreach ($c in $Cases) {
 if ($stFails.Count) { Add-Result selftest fail "$stPass of $($Cases.Count) cases passed; failed: $($stFails -join '; ')" }
 else { Add-Result selftest pass "$stPass of $($Cases.Count) named cases passed" }
 
-# ---- model, chat, stop
+# ---- model, chat, stop: MiniCPM5-2B, the starter model
 if (-not $Model) {
   foreach ($s in 'model', 'chat', 'stop') { Add-Result $s skip 'no -Model given (minicpm5-2b-iq8r.rad)' }
 } else {
-  $srvLog = Join-Path $Out 'server.log'
-  $listening = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
-  if ($listening.Count) {
-    Add-Result model fail "port $Port is in use; pass a free one with -Port"
-    foreach ($s in 'chat', 'stop') { Add-Result $s skip 'no server' }
-  } else {
-    $serve = Join-Path $Pkg 'serve.ps1'
-    $psExe = Join-Path $PSHOME 'powershell.exe'
-    $startLog = Join-Path $Out 'serve-start.log'
-    $env:BRILLIANCE_NO_UPDATE_CHECK = '1'
-    $rc = Invoke-Step $psExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $serve, 'minicpm5-2b-1card',
-                               '-Model', $Model, '-Bus', "$($pick.Bus)", '-Port', "$Port", '-Background', '-Log', $srvLog, '-NoPrompt') $startLog
-    if ($null -eq $rc) { Stop-Stuck model }
-    $startText = Read-Log $startLog
-    $srvPid = 0
-    foreach ($l in ($startText -split "`r?`n")) { if ($l.Trim() -match '^\d+$') { $srvPid = [int]$l.Trim() } }
-    if ($rc -ne 0 -or -not $srvPid) {
-      Add-Result model fail "serve.ps1 exit $rc, no server process"
-      Add-Excerpt 'serve.ps1 (start)' (Get-Tail $startLog 30)
-      Add-Excerpt 'server log (the end)' (Get-Tail $srvLog 40)
-      foreach ($s in 'chat', 'stop') { Add-Result $s skip 'no server' }
-    } else {
-      $base = "http://127.0.0.1:$Port"
-      $ready = $false
-      # Whatever goes wrong from here on, the stop below still runs: never leave the server behind.
-      try {
-      $t0 = Get-Date
-      while (((Get-Date) - $t0).TotalSeconds -lt 600) {
-        if (-not (Get-Process -Id $srvPid -ErrorAction SilentlyContinue)) { break }
-        try { $h = Invoke-WebRequest -UseBasicParsing -Uri "$base/health" -TimeoutSec 5; if ($h.StatusCode -eq 200) { $ready = $true; break } } catch { }
-        Start-Sleep -Seconds 2
-      }
-      $loadS = [int]((Get-Date) - $t0).TotalSeconds
-      $srv = Read-Log $srvLog
-      if ($srv -match 'device\(s\) \[([^\]]+)\]') { $script:Facts['Server devices'] = $Matches[1] }
-      if ($ready) { Add-Result model pass "listening after $loadS s" }
-      else { Add-Result model fail "not ready after $loadS s$(if (-not (Get-Process -Id $srvPid -ErrorAction SilentlyContinue)) { '; the server exited' })" }
-      if ($ready) {
-        try {
-          $models = Invoke-RestMethod -Uri "$base/v1/models" -TimeoutSec 30
-          $mid = "$(@($models.data)[0].id)"
-          $body = @{ model = $mid; temperature = 0; max_tokens = 64
-                     messages = @(@{ role = 'user'; content = 'In one short sentence: what is the capital of France?' }) } | ConvertTo-Json -Depth 5
-          $c0 = Get-Date
-          $resp = Invoke-RestMethod -Method Post -Uri "$base/v1/chat/completions" -ContentType 'application/json' -Body $body -TimeoutSec 300
-          $chatS = [math]::Round(((Get-Date) - $c0).TotalSeconds, 1)
-          $answer = "$(@($resp.choices)[0].message.content)".Trim()
-          $toks = "$($resp.usage.completion_tokens)"
-          $script:Facts['Chat answer'] = ($answer -replace '\s+', ' ')
-          if ($answer) { Add-Result chat pass "$toks tokens in $chatS s$(if ($answer -notmatch 'Paris') { '; the answer does not name Paris' })" }
-          else { Add-Result chat fail 'an empty answer' }
-        } catch {
-          Add-Result chat fail "the request failed: $($_.Exception.Message)"
-        }
-      } else { Add-Result chat skip 'the server was not ready' }
-      } catch {
-        Add-Result chat fail "the kit stopped on an error: $($_.Exception.Message)"
-      }
-      # Stop: Ctrl-Break through the package's stop script, then wait. Never ended by force.
-      $stopLog = Join-Path $Out 'stop.log'
-      $rc = Invoke-Step $psExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Pkg 'tools\stop-server.ps1'), '-ProcessId', "$srvPid", '-WaitS', '180') $stopLog
-      if ($null -eq $rc) { Stop-Stuck stop }
-      $tries = 0
-      while ((Get-Process -Id $srvPid -ErrorAction SilentlyContinue) -and $tries -lt 30) { Start-Sleep -Seconds 2; $tries++ }
-      $srv = Read-Log $srvLog
-      $exitLine = @($srv -split "`r?`n" | Where-Object { $_ -match 'radiance exit status' }) | Select-Object -Last 1
-      $alive = [bool](Get-Process -Id $srvPid -ErrorAction SilentlyContinue)
-      if (-not $alive -and $exitLine -match 'radiance exit status 0\b') { Add-Result stop pass 'Ctrl-Break; radiance exit status 0' }
-      elseif ($alive) {
-        Add-Result stop fail "the server (pid $srvPid) is still running after Ctrl-Break; left running, never ended by force"
-        Say "The server (process $srvPid) did not stop. Do not end it by force: run tools\stop-server.ps1 -ProcessId $srvPid again, or restart Windows."
-      } else { Add-Result stop fail "the log ends: $exitLine" }
-      Add-Excerpt 'server log (the start report)' ((@($srv -split "`r?`n" | Where-Object { $_ -match '^serve:|device|kernel plugin|model |listening|warn|W |E ' } | Select-Object -First 40)) -join "`n")
-      Add-Excerpt 'server log (the end)' (Get-Tail $srvLog 15)
-      Add-Excerpt 'stop-server.ps1' (Get-Tail $stopLog 10)
-    }
-  }
+  Test-ModelServe 'minicpm5-2b-1card' $Model '' '' 64 600
+}
+
+# ---- qwen4: Qwen4-35B-A3B on a 16 GB card, the recommended model for these cards
+$q4 = @('qwen4_model', 'qwen4_chat', 'qwen4_stop')
+$ramGiB = $os.TotalVisibleMemorySize / 1MB
+if (-not $Qwen4Model) {
+  foreach ($s in $q4) { Add-Result $s skip 'no -Qwen4Model given (qwen4-35b-a3b-iq4r-v4-df2.rad)' }
+} elseif ($card.VramGiB -and $card.VramGiB -lt 15.5) {
+  foreach ($s in $q4) { Add-Result $s skip "this card has $($card.VramGiB) GiB; qwen4-35b-1card-16g needs a 16 GB card" }
+} elseif ($ramGiB -lt 29.5) {
+  foreach ($s in $q4) { Add-Result $s skip ('this machine has {0:N1} GiB of RAM; qwen4-35b-1card-16g needs 32 GB' -f $ramGiB) }
+} else {
+  Say 'qwen4-35b-1card-16g holds the card to 14 GiB in all, counting what the desktop already uses. If this card also drives your monitors, close GPU-heavy apps; lower gpu-memory-mib if loading fails.'
+  Test-ModelServe 'qwen4-35b-1card-16g' $Qwen4Model 'qwen4' '-qwen4' 512 900
 }
 if ($saveMask) { $env:HIP_VISIBLE_DEVICES = $saveMask }
 
 $fails = @($script:Results | Where-Object { $_.Verdict -eq 'fail' }).Count
 $script:Overall = $(if ($fails) { 'FAIL' } else { 'PASS' })
-if ($script:Arch -and $script:Arch -ne 'gfx1200') { $script:Overall += " (on $($script:Arch): a general check, not a gfx1200 result)" }
+if ($script:Kind -eq 'pro') { $script:Overall += ' (on a Radeon AI PRO card: a general check, nothing to file)' }
 Write-Report
 Show-Issue
 if ($fails) { exit 1 }

@@ -1164,6 +1164,9 @@ int main(int argc, char** argv) {
     auto dead_ops = [](const Program& p) {
         size_t n = 0;
         for (size_t i = 1; i < p.ops.size(); ++i) {
+            /* Brilliance: a declined optional fusion or LoRA op was never handed out, so it is
+             * never issued and takes no weights (rad_builder.cpp; startup.cpp skips it too). */
+            if (p.ops[i].lora_declined || p.ops[i].optional_declined) continue;
             bool any = false;
             for (const Band& bd : p.ops[i].bands)
                 for (int d = 0; d < RAD_N_DOMAINS && !any; ++d) if (bd.dom[d]) any = true;

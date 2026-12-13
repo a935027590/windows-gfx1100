@@ -9,6 +9,7 @@
  * which makes fusion a selection rather than a compiler pass (spec §2.3).
  */
 #include "rad_build.h"
+#include "rad_reasoning_rows.h"
 #include "kvstream/bringup.h"
 #include "lora/lora.h"
 #include "../device/device.h"
@@ -1538,6 +1539,13 @@ int Builder::declare_plugin_words(int64_t max_words) {
         return RAD_E_INVAL;
     }
     prog_.plugin_words = max_words;
+    return RAD_OK;
+}
+
+/* Brilliance: the plugin reads rows' reasoning phase (abi/rad_reasoning_rows.h). */
+int Builder::declare_reasoning_rows() {
+    if (finished_) { err(RAD_E_STATE, "declare_reasoning_rows after declare finished"); return RAD_E_STATE; }
+    prog_.reasoning_rows = true;
     return RAD_OK;
 }
 
@@ -3335,6 +3343,11 @@ int rad_declare_pooled(RadBuilder* b, rad_buf pooled) {
 int rad_declare_plugin_words(RadBuilder* b, int64_t max_words) {
     if (!b) return RAD_E_INVAL;
     return B(b)->declare_plugin_words(max_words);
+}
+
+int rad_declare_reasoning_rows(RadBuilder* b) {
+    if (!b) return RAD_E_INVAL;
+    return B(b)->declare_reasoning_rows();
 }
 
 int rad_declare_drafter(RadBuilder* b, const RadDrafterDecl* d) {

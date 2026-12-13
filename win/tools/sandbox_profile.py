@@ -12,6 +12,10 @@ Sandbox Start can load an entry. Models can stay resident together when they fit
 the selected model until Stop. This file is derived from the single-model profiles.
 
 Process-per-card profiles (server: process-per-card: true) get no entry: they need a process a card.
+Looper profiles (a looper-* plugin option, docs/LOOP.md) get none either: they need the Looper's plugin
+home, which replaces the stock qwen4exp_fp8 for every model of the process.
+Profiles whose kernels: list names libr4d_ernie55 (ERNIE-5.5, plugin/ernie55) get none: that library lives in
+a plugin home of its own, which serve.ps1 adds only for them, so the Sandbox's other models never load it.
 A profile's memory keys go into its own entry (Brilliance, 2026-12-06): gpu-headroom-mib,
 gpu-memory-mib and host-headroom-mib are model keys, and card-headroom-mib a model's own reserve
 over the memory level's. The generated fleet uses the shipped profiles at the top level.
@@ -105,6 +109,15 @@ def render():
         # process a card of its own; one Sandbox process cannot serve it, so it has no entry here.
         if str(top.get(("server", "process-per-card"), "")).strip().lower() == "true":
             continue
+        # A Looper profile (docs/LOOP.md) is served with the Looper's plugin home, one plugin set a
+        # process; the Sandbox's other Qwen4 entries need the stock one, so it has no entry here.
+        if any(re.match(r"^\s+looper-(mode|adapter|passes)\s*:", b) for b in body):
+            continue
+        # A profile naming libr4d_ernie55 (plugin/ernie55) is served with its plugin home first on the
+        # search path; the Sandbox's process has the stock home only, so it has no entry here either.
+        with open(os.path.join(PROFILES, f), encoding="utf-8") as fh:
+            if any(re.match(r"^\s*kernels\s*:[^#]*\blibr4d_ernie55\b", ln) for ln in fh):
+                continue
         tp = next((int(m.group(1)) for b in body for m in [re.match(r"^\s+tp:\s*(\d+)", b)] if m), 1)
         # The profile's memory keys, into its entry unless the entry states the key itself.
         own = {m.group(1) for b in body for m in [re.match(r"^    ([a-z-]+):", b)] if m}

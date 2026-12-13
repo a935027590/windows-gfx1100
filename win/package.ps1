@@ -17,6 +17,12 @@
     share\radiance\   the plugin home radiance finds beside its bin\ (kernels, architectures,
                       quantizers, vectors), and recipes\, the conversion recipes rad-convert and
                       rad-export use (bin\rad-export.cmd runs rad-export with the machine's Python)
+    share\radiance-looper\  the Radiance Looper's plugin home (architectures\qwen4exp_fp8.dll with the
+                      looper compiled in, kernels\loopk.dll); serve.ps1 puts it ahead of share\radiance
+                      for a profile that sets looper options (docs\LOOP.md)
+    share\radiance-ernie55\  ERNIE-5.5's kernel library from RadianceErnie55 (kernels\libr4d_ernie55.dll,
+                      plugin\ernie55); serve.ps1 puts it ahead of share\radiance for a profile whose
+                      kernels: list names libr4d_ernie55, so no other model loads it
     share\doc\radiance\  LICENSE, NOTICE and the third-party licenses NOTICE names
     profiles\         the qualified YAML profiles (win\profiles)
     libexec\brilliance\  hfget.ps1, the Hugging Face fetcher a repo-id --model runs,
@@ -37,6 +43,8 @@
     docs\SERVICE.md        running radiance as a Windows service (win\SERVICE.md; serve.ps1 -Install)
     docs\SUPPORT.md        models and card counts, upstream features on Windows, known issues, and what
                       changes from Brilliance 0.2.2 (win\SUPPORT.md)
+    docs\LOOP.md, docs\HC-CASCADE.md  the Radiance Looper: the looped Flash-Next adapter and
+                      HC-Cascade on Qwen4-35B-A3B (docs\ at the repository root)
     docs\TERMS-OF-USE.md   the terms-of-use template the server shows at /terms, for operators to adopt
                       (win\TERMS-OF-USE.md); the models' full licence texts it points to, which the
                       server shows at /terms/licenses, are in share\doc\radiance\model-licenses\
@@ -53,8 +61,9 @@
   RX 9070 series) and gfx1200 (RX 9060 series, a preview), the toolchain's default (win\setup.ps1).
   Every GPU module then holds a code object for each, and the engine loads the card's own
   (core/device/aql_code.cpp). MANIFEST.json lists them (toolchain.gpu_targets). The package carries
-  the RX 9060 validation kit: docs\VALIDATE-GFX1200.md, tools\validate-gfx1200.ps1 and
-  bin\device_test.exe, which the kit runs. A one-chip developer build is refused here.
+  the RDNA4 consumer-card validation kit (RX 9060 and RX 9070 series): docs\VALIDATE-RDNA4.md,
+  tools\validate-rdna4.ps1, their 0.4.5 names (docs\VALIDATE-GFX1200.md, tools\validate-gfx1200.ps1)
+  and bin\device_test.exe, which the kit runs. A one-chip developer build is refused here.
 
   The build must be current (win\build.ps1 first): this installs it, it does not build it, and a
   tree whose binaries report another commit than the checkout's HEAD is refused. Every DLL
@@ -273,6 +282,10 @@ foreach ($need in 'bin\brl-stacks.exe', 'libexec\brilliance\resolve-stacks.py', 
                   'libexec\brilliance\update.ps1', 'libexec\brilliance\settings.ps1', 'bin\rad-export', 'bin\rad-export.cmd', 'share\radiance\recipes') {
   if (-not (Test-Path (Join-Path $stage $need))) { throw "the install did not produce $need" }
 }
+# The ERNIE-5.5 profiles name libr4d_ernie55, which a GPU package carries in its own plugin home.
+if ($hip -and -not (Test-Path (Join-Path $stage 'share\radiance-ernie55\kernels\libr4d_ernie55.dll'))) {
+  throw 'the install did not produce share\radiance-ernie55\kernels\libr4d_ernie55.dll, which the ERNIE-5.5 profiles name'
+}
 $docs = New-Item -ItemType Directory -Force (Join-Path $stage 'docs')
 Copy-Item (Join-Path $PSScriptRoot 'DASHBOARD.md') $docs.FullName
 Copy-Item (Join-Path $PSScriptRoot 'AGENT-INSTRUCTIONS.md') $docs.FullName
@@ -284,13 +297,20 @@ Copy-Item (Join-Path $PSScriptRoot 'SUPPORT.md') $docs.FullName
 Copy-Item (Join-Path $PSScriptRoot 'SUPPORT-UPLOADS.md') $docs.FullName
 Copy-Item (Join-Path $PSScriptRoot 'TERMS-OF-USE.md') $docs.FullName
 Copy-Item (Join-Path $PSScriptRoot '..\REFERENCE.md') $docs.FullName
+# The Radiance Looper's guides (share\radiance-looper; docs\LOOP.md, docs\HC-CASCADE.md).
+Copy-Item (Join-Path $PSScriptRoot '..\docs\LOOP.md') $docs.FullName
+Copy-Item (Join-Path $PSScriptRoot '..\docs\HC-CASCADE.md') $docs.FullName
 Copy-Item (Join-Path $PSScriptRoot 'app\README.txt') $stage
 if ($hip) {
-  # The RX 9060 (gfx1200) validation kit and device_test, which the kit runs on the card.
-  Copy-Item (Join-Path $PSScriptRoot 'gfx1200\VALIDATE-GFX1200.md') $docs.FullName
-  Copy-Item (Join-Path $PSScriptRoot 'gfx1200\validate-gfx1200.ps1') (Join-Path $stage 'tools')
+  # The RDNA4 consumer-card validation kit (RX 9060 and RX 9070 series), its 0.4.5 names
+  # (validate-gfx1200.ps1 runs validate-rdna4.ps1; VALIDATE-GFX1200.md points at VALIDATE-RDNA4.md),
+  # and device_test, which the kit runs on the card.
+  Copy-Item (Join-Path $PSScriptRoot 'rdna4\VALIDATE-RDNA4.md') $docs.FullName
+  Copy-Item (Join-Path $PSScriptRoot 'rdna4\VALIDATE-GFX1200.md') $docs.FullName
+  Copy-Item (Join-Path $PSScriptRoot 'rdna4\validate-rdna4.ps1') (Join-Path $stage 'tools')
+  Copy-Item (Join-Path $PSScriptRoot 'rdna4\validate-gfx1200.ps1') (Join-Path $stage 'tools')
   $deviceTest = Join-Path $BuildDir 'tests\device_test.exe'
-  if (-not (Test-Path -LiteralPath $deviceTest)) { throw "no tests\device_test.exe in $BuildDir -- the package ships it for the gfx1200 validation kit; build it (win\build.ps1 -Flavor hip)" }
+  if (-not (Test-Path -LiteralPath $deviceTest)) { throw "no tests\device_test.exe in $BuildDir -- the package ships it for the RDNA4 validation kit; build it (win\build.ps1 -Flavor hip)" }
   Copy-Item -LiteralPath $deviceTest $bin
 }
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'model-licenses') (Join-Path $stage 'share\doc\radiance\model-licenses')
@@ -315,7 +335,8 @@ foreach ($file in 'dashboard.py', 'catalog.py', 'model_scan.py', 'goose_chat.py'
                   'goose_tools.js', 'goose_tools.css',
                   'goose_recipes.js', 'goose_recipes.css', 'goose_recipe_runs.js', 'goose_recipe_runs.css',
                   'goose_schedules.js', 'goose_schedules.css',
-                  'updates.js', 'benchmarks.js', 'markdown.js') {
+                  'updates.js', 'benchmarks.js', 'markdown.js',
+                  'discover.py', 'discover.js', 'discover.css', 'load_failures.py', 'glossary.js') {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot "dashboard\$file") -Destination $dashboardDir
 }
 

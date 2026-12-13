@@ -1,12 +1,12 @@
 name: gfx1200 validation
-description: The result of the RX 9060 validation kit (docs\VALIDATE-GFX1200.md in the package) on a Radeon RX 9060 series card (gfx1200).
+description: The result of the RDNA4 validation kit (docs\VALIDATE-RDNA4.md in the package; docs\VALIDATE-GFX1200.md in 0.4.5) on a Radeon RX 9060 series card (gfx1200).
 title: "gfx1200 validation: "
 labels: ["gfx1200"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for checking Brilliance on an RX 9060 card (gfx1200, a preview). The kit (`tools\validate-gfx1200.ps1`) wrote `report.md`
+        Thanks for checking Brilliance on an RX 9060 card (gfx1200, a preview). The kit (`tools\validate-rdna4.ps1`, or `tools\validate-gfx1200.ps1` in 0.4.5) wrote `report.md`
         and printed a link to this form with the first fields filled in. Read the report before you paste
         it: the kit removes personal paths, names, addresses and anything shaped like a key, but you know
         what else you would rather not post. A failing report is as useful as a passing one.
@@ -21,7 +21,7 @@ body:
     id: gpu
     attributes:
       label: GPU
-      description: e.g. AMD Radeon RX 9060 XT (16 GB).
+      description: The card and its VRAM, e.g. AMD Radeon RX 9060 XT (16.0 GiB).
     validations:
       required: true
   - type: input
@@ -38,7 +38,7 @@ body:
     id: summary
     attributes:
       label: Results
-      description: One line per step (preflight, cards, target, device_test, selftest, model, chat, stop).
+      description: One line per step (preflight, cards, target, device_test, selftest, model, chat, stop, and the qwen4 steps from 0.4.6).
       render: text
     validations:
       required: true

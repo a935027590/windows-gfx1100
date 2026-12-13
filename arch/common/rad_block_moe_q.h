@@ -68,18 +68,18 @@
 #include "rad_linear.h"
 #include "rad_block_glm_router.h"
 #include "rad_device.h"
-/* KTQ / EXL3-V3 experts (the `ktqi` encoding, and legacy `exl3i`; plugin/ktqi's moe_ktq_gate_up /
+/* KTQ / EXL3-V3 experts (the `ktqi` encoding, and legacy `exl3i`; the ktqi plugin's moe_ktq_gate_up /
  * moe_ktq_down, vendored from keptn42's radiance-ktq): the encoding, the op schemas, the operand
  * positions and the shared routed-expert bank. Header-only. An installed SDK carries them beside
- * this file; in the tree they are read where plugin/ktqi keeps them. */
+ * this file; in the tree they are read where plugin/ktq keeps them. */
 #if __has_include("ktqi_moe_bank.h")
 #include "ktqi_moe_abi.h"
 #include "ktqi_moe_bank.h"
 #else
-#include "../../plugin/ktqi/ktqimport/include/ktqi_moe_abi.h"
-#include "../../plugin/ktqi/ktq_arch/ktqi_moe_bank.h"
+#include "../../plugin/ktq/common/ktqimport/include/ktqi_moe_abi.h"
+#include "../../plugin/ktq/common/ktq_arch/ktqi_moe_bank.h"
 #endif
-
+#include "rad_loop_hook.h"   /* LOOP: RAD_LOOP(...), empty outside the looper build (docs/LOOP.md) */
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -330,7 +330,7 @@ struct MoeQ {
         bool    iqr_verify   = false; /* use one-token arithmetic in target verification */
         /* KTQ / EXL3-V3 trellis experts (Brilliance; the `ktqi` encoding, or keptn's legacy
          * `exl3i`): gate_up stacked with suh.1, down plain, whole experts or an even width shard of
-         * every expert, read by plugin/ktqi's moe_ktq_gate_up / moe_ktq_down, which take the bf16
+         * every expert, read by the ktqi plugin's moe_ktq_gate_up / moe_ktq_down, which take the bf16
          * activation and do the rotations and silu(gate) * up (with swiglu_limit) themselves. The
          * rate and the codebook are each layer's and projection's own. Format 15. */
         int     expert_ktqi  = 0;
@@ -487,7 +487,7 @@ struct MoeQ {
     /* RadBatch::vl_mask for the pass step() is issuing (mutable: a step assigns it before pass(),
      * the unmasked select runs when it is null). */
     mutable const int32_t* vl_mask_ = nullptr;
-    int    layer = 0;
+    int    layer = 0;   RAD_LOOP(LoopHook loop{}; int loop_reuse_route = 0;)   /* LOOP: unset is the stock block; loop_reuse_route: a pass's copy scatters the routing already in Wire::ids / ew */
 
     /* Local expert e's number in the checkpoint (Config::expert_ids). */
     long long gid(int64_t e) const {
@@ -681,7 +681,7 @@ struct MoeQ {
         { nullptr,     "i8a8h",       0,          "codes,trellis,trellis.mad", RAD_F32,    1,               "scale,scale.col",0,1,0,1,0,0,0,0,0,0,0,0, 0,1 },
         { "w6nl64a8h", nullptr,       RAD_U6,     "codes,table",               RAD_F8E4M3, 1,               "scale,scale.1", 1,1,0,0,1,2,0,1,0,0,0,0, 1,0 },
         { "ggml",      nullptr,       RAD_F8E4M3, "codes",                     RAD_BF16,   RAD_SCALE_GROUP, "scale",         0,0,0,0,0,0,0,0,0,1,0,0, 0,0 },
-        /* 14: unused. 15: KTQ records, served by plugin/ktqi's own ops (declare_ktqi), never
+        /* 14: unused. 15: KTQ records, served by the ktqi plugin's own ops (declare_ktqi), never
          * through this table's views; the row only names the form. */
         { nullptr,     nullptr,       0,          "",                          0,          1,               "",              0,0,0,0,0,0,0,0,0,0,0,0, 0,0 },
         { "ktqi",      nullptr,       RAD_U32,    "record",                    RAD_F16,    1,               "suh,svh",       0,0,0,0,0,0,0,0,0,0,0,0, 0,0 },
@@ -776,7 +776,7 @@ struct MoeQ {
     bool        ct_ok = false;
     int64_t     ct_wq[2] = { 0, 0 };
     std::vector<rad_weight> ct_parts;
-    /* KTQ experts (Brilliance, expert_ktqi): the shared routed-expert bank (plugin/ktqi's
+    /* KTQ experts (Brilliance, expert_ktqi): the shared routed-expert bank (the ktqi plugin's
      * ktqi_moe_bank.h: rates, codebooks, parity weight tables, the two ops), and gate_up's f16 h,
      * rotated for down (h_rot 1), [rows * top_k, n_ff_exp]. */
     rad::ktq::KtqiMoeBank ktq_bank{};
@@ -790,7 +790,8 @@ struct MoeQ {
     int  declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
                  const Wire& wire, const Src& src, bool fold = false, bool add_out = true,
                  int ar_in = kArNone, bool ar_out_ = false);
-    void step(RadCtx* c, const RadBatch* batch, bool ext_scatter = false) const;
+    void step(RadCtx* c, const RadBatch* batch, bool ext_scatter = false,
+              const SideOps* side = nullptr) const;
     /* A checkpoint inside the step (RadBatch::ckpt_cut): its token on the card, for the routed
      * GEMMs' `split` operand, while step() issues a step that is one pass; null otherwise. Each
      * expert's rows before the checkpoint are then a run of their own, as a step ending there
@@ -808,14 +809,16 @@ struct MoeQ {
     /* The block over the first `T` rows of its buffers, for passes that need fewer rows than the
      * batch (the MTP head's history pass reads its output only at drafting rows). */
     void step_rows(RadCtx* c, int64_t T, const Beside* beside = nullptr,
-                   bool ext_scatter = false, const int32_t* verify_cu = nullptr) const;
+                   bool ext_scatter = false, const int32_t* verify_cu = nullptr,
+                   const SideOps* side = nullptr) const;
     /* One pass of at most `c.rows` tokens. `own_ar` false: the caller issues the pass's
      * all-reduce itself (issue_ar), as GdnQ::step describes. `beside`: step()'s Beside, issued in
      * the first pass. Brilliance: with fused_gather=false the pass must gather into its output
      * even if the following residual write could fuse it (the Flash-Next TP2 host-link pipeline). */
     void pass(RadCtx* c, int64_t T, int64_t r0, int64_t rows, bool own_ar = true,
               const Beside* beside = nullptr, bool fused_gather = true,
-              bool ext_scatter = false, const int32_t* verify_cu = nullptr) const;
+              bool ext_scatter = false, const int32_t* verify_cu = nullptr,
+              const SideOps* side = nullptr) const;
     /* The heat engine's handoff, after a step's last pass (step() says what it reports). */
     void route_report(RadCtx* c) const;
     bool issues_ar(int64_t T, int64_t /*rows*/) const {
@@ -1229,7 +1232,7 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
         }
     }
     /* KTQ experts: every one of the layer's experts this rank holds, both projections, read at one
-     * rate and codebook a projection (plugin/ktqi's bank checks the records' shapes too). */
+     * rate and codebook a projection (the ktqi plugin's bank checks the records' shapes too). */
     if (c.expert_ktqi) {
         if (c.ff_hi[0] > 0 || c.ff_hi4[0] > 0) {
             fprintf(stderr, "radiance: layer %d's KTQ experts take an even width shard or whole "
@@ -2302,7 +2305,7 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
             RAD_ARCH_TRY(rad_buf_concurrent(b, w.sff.q8));
             RAD_ARCH_TRY(rad_buf_concurrent(b, w.sff.s8));
         }
-        if (!w.sff.q || sh_limit>0 || (sh_down.reads_x && !(w.sff.q8_fed && sh_down.probed_i8)))
+        if (!w.sff.q || sh_limit>0 || (sh_down.reads_x && !(w.sff.q8_fed && sh_down.probed_i8)) RAD_LOOP(|| loop.want_sff_x))
             RAD_ARCH_TRY(rad_buf_concurrent(b, w.sff.x));
         RAD_ARCH_TRY(rad_buf_concurrent(b, w.sout));
         RAD_ARCH_TRY(rad_buf_concurrent(b, w.sgate));
@@ -2331,7 +2334,7 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
         if ((c.situ || c.shared_situ) && c.situ_gate_cap > 0) gq_sh.situ_beta = c.situ_gate_cap;
         if ((c.situ || c.shared_situ) && c.situ_up_cap > 0) gq_sh.situ_linear_beta = c.situ_up_cap;
         RAD_ARCH_TRY(gq_sh.declare(b, g, w.sgu, w.sff, c.n_ff_shared, sact, c.rows,
-                                   sh_down.reads_x && !(w.sff.q8_fed && sh_down.probed_i8),
+                                   RAD_LOOP_ELSE(((sh_down.reads_x && !(w.sff.q8_fed && sh_down.probed_i8)) || loop.want_sff_x), (sh_down.reads_x && !(w.sff.q8_fed && sh_down.probed_i8))),
                                    false, sh_limit, c.swiglu_step != 0));
         /* An IQR gate_up between the rotated int8 trunk's fed pairs folds SwiGLU and the rotating
          * quantiser into its epilogue, to 16 rows: one launch a layer less than the pair, which
@@ -2560,8 +2563,8 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
     return RAD_OK;
 }
 
-/* ---- KTQ experts (expert_ktqi, Brilliance): plugin/ktqi's routed-expert ops over this rank's
- * experts, through the bank vendored with it (plugin/ktqi/ktq_arch/ktqi_moe_bank.h, keptn42's
+/* ---- KTQ experts (expert_ktqi, Brilliance): the ktqi plugin's routed-expert ops over this rank's
+ * experts, through the bank vendored with it (plugin/ktq/common/ktq_arch/ktqi_moe_bank.h, keptn42's
  * radiance-ktq). A rank holds whole experts (expert parallel, RAD_SHARD_NONE) or an even width
  * shard of every expert (F = F_all / world, F % 128 == 0): gate_up [2F, D] and down [D, F], each
  * plane a run declared even experts then odd, so a (plane, class) table is one RAD_WTAB. gate_up
@@ -2631,7 +2634,7 @@ inline void MoeQ::shared_up(RadCtx* c_, int64_t T, int64_t r0, int64_t rows,
  * pass-relative. Only step-tall operands (residual stream, normed input) carry the offset. */
 inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own_ar,
                        const Beside* beside, bool fused_gather,
-                       bool ext_scatter, const int32_t* verify_cu) const {
+                       bool ext_scatter, const int32_t* verify_cu, const SideOps* side) const {
     /* `ne` is this rank's expert count, `ne_all` the model's: logits and top-k are model-wide,
      * everything after the scatter is this rank's slice. */
     const int64_t ne = c.n_expert, ne_all = c.n_expert_all, k = c.top_k;
@@ -2664,8 +2667,8 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
                                              : brows(w.ecnt, ne);
     /* The fused router when it resolved and the pass fits: router, topk + scatter and (with
      * `router_fused_gate`) the shared gate in one launch. Otherwise the separate ops. */
-    const bool rfused = op_router_fused && rows <= router_fused_rows;
-    const bool sfused = op_sigmoid_scatter && rows <= sigmoid_scatter_rows;
+    const bool rfused = op_router_fused && rows <= router_fused_rows RAD_LOOP(&& !loop_reuse_route);
+    const bool sfused = op_sigmoid_scatter && rows <= sigmoid_scatter_rows RAD_LOOP(&& !loop_reuse_route);
     const bool sh_router = shared && T <= sh_router_rows && c.sigmoid_router && !sfused &&
                            !(glm_router.masked() && vl_mask_);
     if (sfused) {
@@ -2686,7 +2689,7 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
             glm_router.select(c_, rows, r0);
         } else
             glm_router.step(c_, r0, rows, r0);
-    } else if (c.ext_router) {
+    } else if (c.ext_router RAD_LOOP(|| loop_reuse_route)) {
         /* the caller wrote ids and ew for the whole step */
     } else if (rfused)
         RAD_ISSUE_N(c_, op_router_fused, rows, brow_slice(w.h.x, r0, rows, g.n_embd),
@@ -2701,17 +2704,17 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
     else
         RAD_ISSUE_N(c_, op_router, rows, brow_slice(w.h.x, r0, rows, g.n_embd), RAD_W(w_router),
                     brow_slice(w.logits, r0, rows, ne_all));
-    /* topk + scatter fused, or the pair. In the fused op `w.ids` is an output. */
+    RAD_LOOP(if (!loop_reuse_route) loop.at(c_, kLoopFfnRouter, T, r0, rows);)   /* topk + scatter fused, or the pair. In the fused op `w.ids` is an output. */
     if (rfused || sfused) {
         /* the fused router wrote all five */
     } else if (c.ext_router && ext_scatter) {
         /* the caller already wrote ids, ew, sorted, eoff and ecnt */
-    } else if (op_topk_scatter && rows <= topk_scatter_rows) {
+    } else if (op_topk_scatter && rows <= topk_scatter_rows RAD_LOOP(&& !loop_reuse_route)) {
         RAD_ISSUE_N(c_, op_topk_scatter, rows, brow_slice(w.logits, r0, rows, ne_all),
                     brow_slice(w.ids, r0, rows, k), brow_slice(w.ew, r0, rows, k),
                     brows(w.sorted, rows * k), brows(w.eoff, ne + 1), ecnt);
     } else {
-        if (!c.sigmoid_router && !c.ext_router)
+        if (!c.sigmoid_router && !c.ext_router RAD_LOOP(&& !loop_reuse_route))
         RAD_ISSUE_N(c_, op_topk, rows, brow_slice(w.logits, r0, rows, ne_all),
                     brow_slice(w.ids, r0, rows, k), brow_slice(w.ew, r0, rows, k));
         if (scatter_inv)
@@ -2805,12 +2808,15 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
     if (op_gu_bias)
         RAD_ISSUE_N(c_, op_gu_bias, rows, brows(w.egu, rows * k), RAD_W(w_gu_bias),
                     brows(w.eoff, ne + 1));
+    const bool use_side = side && rows <= c.rows;
+    if (use_side) side->at(0);
     if (shared && !sh_first && !sh_router)
         shared_up(c_, T, r0, rows,
                   (rfused && router_fused_gate) || (sfused && sigmoid_scatter_gate));
     if (beside && beside->fn && r0 == 0 && !sh_router) beside->fn(c_, beside->arg);
-    if (!c.expert_ktqi) gq_exp.step(c_, w.egu, rows * k, 0, rows * k);   /* KTQ: inside gate_up */
+    if (!c.expert_ktqi) gq_exp.step(c_, w.egu, rows * k, 0, rows * k);   RAD_LOOP(loop.at(c_, kLoopFfnSgu, T, r0, rows);)   /* KTQ: inside gate_up */
     if (shared && !(op_sh_gated && rows <= sh_gated_rows)) gq_sh.step(c_, w.sgu, T, r0, rows);
+    if (use_side) side->at(1);
     /* The shared arm's down projection in front of the routed down GEMM on a step of
      * [sh_down_first_lo, sh_down_first_hi] rows. Behind it (below) the two still run together,
      * but the card launches the arm only once every block of the routed GEMM is on it; at a
@@ -2838,6 +2844,7 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
     if (op_dn_bias)
         RAD_ISSUE_N(c_, op_dn_bias, rows, brows(w.edn, rows * k), RAD_W(w_dn_bias),
                     brows(w.eoff, ne + 1));
+    if (use_side) side->at(2);
     /* This layer's streamed experts are consumed; the next layer's copies may start. */
     (void)rad_expert_prefetch_mark(c_);
     /* The protected experts, over the trailing offsets: the quantised down GEMM zeroed their
@@ -2853,7 +2860,7 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
         RAD_ISSUE_N(c_, op_pdn, rows, brows(pff.x, rows * k), RAD_WTAB(w_pdn[0], np),
                     brows(w.sorted, rows * k), poff, brows(w.edn, rows * k));
     }
-    if (shared && !sh_dn_first) sh_down.step(c_, w.sff, w.sout, T, r0, rows);
+    if (shared && !sh_dn_first) sh_down.step(c_, w.sff, w.sout, T, r0, rows);   RAD_LOOP(loop.at(c_, kLoopFfnDown, T, r0, rows);)
     /* The calibration tap reads the GEMMs' operands and writes nothing they touch, so it does not
      * change the model's output. */
     if (op_gram_gu && !calib_done) {
@@ -2979,7 +2986,8 @@ inline void MoeQ::calib_experts_pass(RadCtx* c_, int64_t slots) const {
     calib_dne.add(staging);
 }
 
-inline void MoeQ::step(RadCtx* c_, const RadBatch* batch, bool ext_scatter) const {
+inline void MoeQ::step(RadCtx* c_, const RadBatch* batch, bool ext_scatter,
+                       const SideOps* side) const {
     vl_mask_ = batch->vl_mask;
     const int64_t T = batch->n_tok, ck = batch->ckpt_cut;
     const int32_t* verify_cu = c.iqr_verify && c.expert_iqr && batch->n_spec > 0
@@ -3001,7 +3009,7 @@ inline void MoeQ::step(RadCtx* c_, const RadBatch* batch, bool ext_scatter) cons
     /* One pass over the whole step: `split` gives the rows before the checkpoint runs of their
      * own (split_tok). */
     split_tok = cut ? batch->ckpt_cu + 1 : nullptr;
-    step_rows(c_, T, nullptr, ext_scatter, verify_cu);
+    step_rows(c_, T, nullptr, ext_scatter, verify_cu, side);
     split_tok = nullptr;
 }
 
@@ -3011,10 +3019,11 @@ inline void MoeQ::step(RadCtx* c_, const RadBatch* batch, const Beside& beside) 
 }
 
 inline void MoeQ::step_rows(RadCtx* c_, int64_t T, const Beside* beside, bool ext_scatter,
-                            const int32_t* verify_cu) const {
+                            const int32_t* verify_cu, const SideOps* side) const {
+    const SideOps* single_side = T <= c.rows ? side : nullptr;
     for (int64_t r0 = 0; r0 < T; r0 += c.rows) {
         const int64_t n = (T - r0 < c.rows) ? (T - r0) : c.rows;
-        pass(c_, T, r0, n, true, beside, /*fused_gather=*/true, ext_scatter, verify_cu);
+        pass(c_, T, r0, n, true, beside, /*fused_gather=*/true, ext_scatter, verify_cu, single_side);
     }
     route_report(c_);
 }

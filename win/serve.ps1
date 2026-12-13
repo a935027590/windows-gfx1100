@@ -879,6 +879,58 @@ if ($Model) {
   $serverEnv['BRILLIANCE_MODEL_PATH'] = $m
 }
 
+# ---- the Looper (docs\LOOP.md): a profile that sets any looper-* plugin option is served with the
+# Looper's plugin home (share\radiance-looper in a package, radiance_home_looper in a build tree)
+# ahead of the stock one, so its qwen4exp_fp8 shadows the stock plugin and loopk is found. Every
+# model of the process then gets the Looper's build: the Looper build refuses a Qwen4 model that does
+# not set looper-mode, so a profile mixing a looper model with a stock one fails at load rather than
+# serving the stock model with the other plugin. A profile without looper options is untouched.
+$looperProfile = @($lines | Where-Object { $_ -match '^\s*looper-(mode|adapter|passes)\s*:' }).Count -gt 0
+if ($looperProfile) {
+  $looperHome = @((Join-Path $bin '..\share\radiance-looper'), (Join-Path $bin '..\radiance_home_looper')) |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_ 'architectures\qwen4exp_fp8.dll') } | Select-Object -First 1
+  if (-not $looperHome) {
+    throw "profile $Profile sets looper options, and this Brilliance has no Looper plugin home (share\radiance-looper beside bin\, with architectures\qwen4exp_fp8.dll); see docs\LOOP.md"
+  }
+  $looperHome = (Resolve-Path -LiteralPath $looperHome).Path
+  $stockHome = if ($env:RADIANCE_HOME) { $env:RADIANCE_HOME } else {
+    @((Join-Path $bin '..\share\brilliance'), (Join-Path $bin '..\radiance_home'), (Join-Path $bin '..\share\radiance')) |
+      Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1 |
+      ForEach-Object { (Resolve-Path -LiteralPath $_).Path }
+  }
+  $parts = @($looperHome) + @("$stockHome" -split ';' | Where-Object { $_ -and $_ -ne $looperHome })
+  $serverEnv['RADIANCE_HOME'] = $parts -join ';'
+  $serverFrom['RADIANCE_HOME'] = 'the profile''s looper options (docs\LOOP.md)'
+}
+
+# ---- ERNIE-5.5's kernel library (plugin\ernie55, RadianceErnie55's libr4d_ernie55) lives in a plugin
+# home of its own (share\radiance-ernie55 in a package, radiance_home_ernie55 in a build tree), so a
+# model that names no kernels: list never loads it. A profile whose kernels: list names it is served
+# with that home ahead of the others on the search path; any other profile is untouched.
+$ernie55Profile = @($lines | Where-Object { $_ -match '^\s*kernels\s*:[^#]*\blibr4d_ernie55\b' }).Count -gt 0
+$ernieHome = $null
+if ($ernie55Profile) {
+  $ernieHome = @((Join-Path $bin '..\share\radiance-ernie55'), (Join-Path $bin '..\radiance_home_ernie55')) |
+    Where-Object { Test-Path -LiteralPath (Join-Path $_ 'kernels\libr4d_ernie55.dll') } | Select-Object -First 1
+  # -Cpu serves with the CPU kernels (above), which need no card library. -WhatIf and -Check only report
+  # (a CPU-only build, for one, has no ERNIE home); a start stops here.
+  if (-not $ernieHome -and -not $Cpu) {
+    $why = "profile $Profile names libr4d_ernie55 in kernels:, and this Brilliance has no ERNIE-5.5 plugin home (share\radiance-ernie55 beside bin\, with kernels\libr4d_ernie55.dll)"
+    if ($WhatIf -or $Check) { Write-Warning "$why; a start would stop here" } else { throw $why }
+  }
+}
+if ($ernieHome) {
+  $ernieHome = (Resolve-Path -LiteralPath $ernieHome).Path
+  $restHome = if ($serverEnv.Contains('RADIANCE_HOME')) { $serverEnv['RADIANCE_HOME'] } elseif ($env:RADIANCE_HOME) { $env:RADIANCE_HOME } else {
+    @((Join-Path $bin '..\share\brilliance'), (Join-Path $bin '..\radiance_home'), (Join-Path $bin '..\share\radiance')) |
+      Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1 |
+      ForEach-Object { (Resolve-Path -LiteralPath $_).Path }
+  }
+  $parts = @($ernieHome) + @("$restHome" -split ';' | Where-Object { $_ -and $_ -ne $ernieHome })
+  $serverEnv['RADIANCE_HOME'] = $parts -join ';'
+  $serverFrom['RADIANCE_HOME'] = 'the profile''s kernels: list names libr4d_ernie55 (plugin\ernie55)'
+}
+
 # ---- the cards
 # HIP's devices, asked of the HIP runtime by radiance --list-cards in a process of its own that exits
 # straight after (device count, PCI ids and the integrated flag; no context, memory or queue on any
@@ -936,12 +988,22 @@ function Get-HipDevices([switch]$Whole) {
   # (serve.ps1 ... | Tee, a test's 2>&1) open after this script has exited. It writes its answer to
   # a file in this process's temp folder (a .part renamed when whole), and one that answers after
   # this process has gone deletes it instead (--for-pid).
+  # The shell start runs with SEE_MASK_NOZONECHECKS=1 (issue #22): a package unpacked with Explorer
+  # from a downloaded ZIP marks radiance.exe as from the internet, and the shell's zone check then
+  # opens "Open File - Security Warning". In a hidden PowerShell (the validation kit's, Desktop's,
+  # any -WindowStyle Hidden caller) that dialog is created hidden as well, and the start waits on it
+  # forever, before the time limit below begins. Every other start of radiance (the server through
+  # cmd, & radiance) makes no zone check; this one now matches them.
   $outFile = Join-Path ([IO.Path]::GetTempPath()) ("brilliance-hip-probe-$PID-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
   $savedMask = [Environment]::GetEnvironmentVariable('HIP_VISIBLE_DEVICES', 'Process')
+  $savedZone = [Environment]::GetEnvironmentVariable('SEE_MASK_NOZONECHECKS', 'Process')
   $p = $null
   try {
     if ($Whole) { [Environment]::SetEnvironmentVariable('HIP_VISIBLE_DEVICES', $null, 'Process') }
-    $p = Start-Process -FilePath $probeExe -ArgumentList "--list-cards --out `"$outFile`" --for-pid $PID" -WindowStyle Hidden -PassThru
+    [Environment]::SetEnvironmentVariable('SEE_MASK_NOZONECHECKS', '1', 'Process')
+    try {
+      $p = Start-Process -FilePath $probeExe -ArgumentList "--list-cards --out `"$outFile`" --for-pid $PID" -WindowStyle Hidden -PassThru
+    } finally { [Environment]::SetEnvironmentVariable('SEE_MASK_NOZONECHECKS', $savedZone, 'Process') }
     if (-not $p.WaitForExit($limitS * 1000)) {
       # Never ended by force: it has the HIP runtime loaded, and ending a process inside the graphics
       # driver can leave the cards unusable until Windows restarts. It ends when the driver answers.

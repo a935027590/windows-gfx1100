@@ -5,7 +5,8 @@ Extract the entire Windows ZIP into a folder you can write to, then double-click
 Microsoft Edge WebView2 Evergreen runtime. Python, Goose ACP and BetterBench
 are included. The welcome screen opens when the desktop app starts.
 
-- **Start in Sandbox** to open the chat workspace. Choose **Go to Local Models** to load a model.
+- **Get started** opens the chat workspace. On a PC with no model yet, it suggests one to start with
+  (see [Start with a first model](#start-with-a-first-model)). **Go to Local Models** lists them all.
 - **Agent-driven** provides a prompt with your install path and bundled instructions to copy into a coding agent.
   Copy it into your agent and read the [offline operating guide](AGENT-INSTRUCTIONS.md) for details.
 - **Open server guide** shows commands for starting, checking and stopping the production API.
@@ -13,6 +14,8 @@ are included. The welcome screen opens when the desktop app starts.
 
 Select **Don't show this again** to skip the screen on launch. Select **Welcome** in the sidebar
 whenever you want to reopen it or change that setting. **?: README** opens the offline quick start.
+**Help** in the sidebar opens this guide at its [Glossary](#glossary). The ⓘ buttons beside terms such as
+profile, context and drafting explain them in one sentence; select one again to hide it.
 
 Open **Settings** to choose Dark, Light or System appearance. Dark is the default. The choice stays
 in `user/dashboard/preferences.json` across updates and rollbacks.
@@ -45,11 +48,32 @@ In a checkout, use Python 3.10 or newer and pass `-Goose` with the path to Goose
 ACP 1.62.0. Both launchers accept `-NoBrowser` and `-Engine`.
 [Goose v1.62.0](https://github.com/aaif-goose/goose/releases/tag/v1.62.0)
 
+## Start with a first model
+
+When no model is on this PC yet, the Sandbox shows a suggestion that matches your largest graphics card:
+
+- **A 32 GB card** (such as the Radeon AI PRO R9700): the one-card Qwen4-35B-A3B, with **Quick 3 GiB test
+  first: MiniCPM5-2B** beside it.
+- **A 16 GB card** (RX 9060 XT 16 GB or the RX 9070 series): the one-card Qwen4-35B-A3B profile made for
+  16 GB cards when this build includes it, with the same quick test beside it. Otherwise MiniCPM5-2B.
+- **A smaller card, or none detected:** MiniCPM5-2B, a 3 GiB download that loads in seconds.
+
+The card shows the download size and, for larger models, the system RAM they need. **Download and start**
+selects that profile in Local Models and opens the usual download review. Nothing downloads until you
+confirm it there. After the download, Brilliance loads the model and opens its chat. Cancel the review to
+choose something else. The suggestion disappears once any model is on this PC.
+
 ## Load a model
 
 1. Open **Local Models** and use **Recommended** to select a profile that fits your available GPUs. The
    list comes from the same catalog as Brilliance setup. **Official model list** opens the README’s
-   recommendations.
+   recommendations. Each row shows what the model is, its GPU count and download size, and a fit hint:
+   **Fits this PC**, **Needs more hardware** (with the reason, such as the GPU count, GPU memory or system
+   RAM it needs) or **Fit unknown**. The hint comes from the profile's GPU count, then the system RAM a
+   profile that keeps part of the model there needs, else its download size per GPU against your cards'
+   memory. Discover uses the same hint, and the download review repeats it. It is a hint, not a promise.
+   Recommended hides models that need more hardware; select **Show models that need more hardware** to
+   list them. **Start here: small and quick** marks MiniCPM5-2B.
 2. Local Models checks profile paths and known model stores for quick matches. Choose
    **Detect local models…** to review where to scan. You can scan known folders, pick folders,
    or explicitly scan all fixed local drives. **Save scope** saves the choice for later.
@@ -84,17 +108,106 @@ ACP 1.62.0. Both launchers accept `-NoBrowser` and `-Engine`.
    browsing. It reports actual placement and model-held GPU memory when available. The size
    beside the detected path is the file's size on disk. **Held by model** reports what the engine
    accounts for at runtime. The KV figure from **Planned GPU memory** is a capacity budget.
-   For a detected profile, **Switch to …** drains the current model and loads the named profile,
-   keeping a compatible discrete GPU selection.
+   **Switch to …** checks the replacement profile, local files, API key reference, port and estimated
+   host RAM before stopping the current server. The current port can be reused. If a check fails,
+   the current model stays available and the app explains why. The estimate uses currently available
+   RAM, so you may need to stop the current model yourself to free memory. After the checks pass,
+   the app drains the current model and loads the replacement, keeping a compatible GPU selection.
+   GPU allocation and other launch errors can still occur after the switch starts.
+   While a model loads, **Running Radiance server** shows what Radiance is doing (preparing, reading the
+   model file, starting), how much of the file it has read and how long the load has taken. A large model
+   takes a few minutes. If a load fails, the message names the cause in plain words when the log shows a
+   known one (another program on the port, the API key, a missing architecture plugin, a missing file, not
+   enough system RAM or GPU memory) and says what to try next. Otherwise it points to the log.
    Open **Startup log** to see the engine's launch output. **Stop …** drains the named server.
    Closing the browser
    leaves the companion running. Ctrl-C in the companion’s PowerShell cancels a download or drains
    a started model before exiting.
 
-Choose **Open live monitor** from the running server to view Radiance Fleet in your browser.
-Use the configured key at the Fleet prompt, or expand **Loopback monitor access** to copy the
+## Discover models on Hugging Face
+
+**Discover on Hugging Face**, below the profile details in **Local Models**, lists popular Hugging
+Face repos that hold a Radiance `.rad` container. It starts collapsed. Brilliance asks Hugging Face
+only when you open it or choose **Refresh**, never at startup or in the background. The requests are
+anonymous: no Hugging Face token, no account details and a generic app name. The lists are saved for
+an hour in `user/dashboard/discover-cache.json` inside your portable folder. **Refresh** asks again,
+at most every 30 seconds. **Last updated** shows when the saved lists were fetched.
+
+- **Most downloaded** shows the ten repos with the most downloads in the last 30 days, as Hugging
+  Face counts them. **Most liked** shows the ten with the most likes. Both keep Hugging Face's order.
+- Hugging Face has no list of every `.rad` file. Discover reads a fixed set of searches: repos tagged
+  `radiance`, name searches for `radiance`, `iqr-v4` and `iq8r`, and three publishers whose files
+  Brilliance's profiles use. It keeps a repo only when one of its files is a `.rad` container, or a
+  `.rad.part-NN` set. A repo none of these searches returns doesn't appear, even when it holds a
+  container. One refresh makes at most 28 requests.
+- Each row shows the repo, the container Discover picked and its size, downloads, likes, the last
+  update, a fit badge, **Open on Hugging Face ↗** (your default browser) and a download button. When
+  a repo holds several containers, Discover shows the largest one that fits on the fewest of your
+  cards, or the smallest if none fits. A shipped profile's own file comes first. Drafters and sidecars are never shown as the model. A split container is
+  sized as the sum of its parts. Brilliance's fetcher joins the parts after download.
+- **The fit badge is a hint, not a promise.** **Fits your cards**, **Needs more cards or VRAM**,
+  **Architecture not supported in this Brilliance** or **Fit unknown**. The architecture comes from
+  the repo and file names and Hugging Face's tags, checked against the architecture plugins in this
+  package. Discover shows "unknown" rather than guessing. The size check counts the file size × 1.1
+  plus 2 GiB for KV cache and runtime against the VRAM of your detected discrete GPUs (cards with at least 4 GiB). For a file a
+  shipped profile downloads, the badge uses that profile's card count instead, since some profiles keep
+  experts in host RAM. A community container on such a model can still need fewer cards than its
+  badge suggests.
+
+Downloads go through the same review as **Review download…**. Nothing downloads until you confirm.
+
+- **Brilliance profile available**: a shipped profile already downloads this repo's file.
+  **Download…** selects that profile and opens its review. If the file is already on this PC, the
+  button reads **Select …** and the profile loads as usual.
+- **Community container, not tested with Brilliance**: no shipped profile downloads this file, but
+  its architecture matches a shipped profile for the same model family and size (for example 31B)
+  that fits your cards.
+  **Download (untested)…** selects that profile and opens the review with the community file in
+  place of the profile's own model, at the revision Discover saw. The review names the profile, the
+  download size, that the load may fail, and the folder to delete the file from afterwards. Drafting
+  is off for these loads. **Use this profile’s own model** returns to the profile's usual file. A
+  later load of the downloaded file uses **Choose a different model file** or **Local files**.
+- The button is disabled, with the reason, for an unknown or unsupported architecture, a gated repo,
+  a repo that holds only a drafter or sidecar, and a split container without its `SHA256SUMS` or
+  with a missing part.
+
+If Hugging Face can't be reached, Discover says so and keeps the last saved lists, if any.
+Profiles, local files and running models are unaffected. To hide Discover, open **Settings** and
+clear **Show Discover (Hugging Face model lists) in Local Models**. Hiding it also stops its
+Hugging Face requests.
+
+Choose **Server dashboard (opens in your browser)** from the running server to view Radiance Fleet.
+Use the configured key at the Fleet prompt, or expand **Key for the server dashboard** to copy the
 temporary key. The browser opens a loopback address without the key. Fleet's **Engine Sandbox**
 tests the server directly. **Chat with … in Desktop Sandbox** opens or continues a Goose chat.
+
+## Glossary
+
+- **Profile:** a ready-made set of settings for one model on a set number of GPUs, such as
+  `minicpm5-2b-1card`.
+- **GPU and PCI bus:** GPU is your graphics card. The PCI bus number tells cards apart when a PC has more
+  than one. Integrated graphics are listed but not used for models.
+- **Context:** how much text the model can see at once, in tokens. A token is about three quarters of a word.
+- **Parallel requests:** how many conversations the model serves at the same time. Each one reserves room
+  for its own context.
+- **Drafting:** a small helper model that guesses ahead so replies come faster. Leave it on unless a load
+  fails.
+- **KV cache:** GPU memory that holds the conversation the model has read so far. Longer context needs more.
+- **IQ4R, IQ8R and other quant names:** how tightly the model's weights are compressed, like Q4 and Q8
+  elsewhere. A lower number is smaller and faster; a higher one keeps more quality.
+- **Held by model:** GPU memory the model reserved when it loaded: its weights plus room for the
+  conversation and several requests at once, set aside up front. It is larger than the file.
+- **Context in the Sandbox:** Goose's instructions and tools take about 8K tokens before you type. When
+  the meter fills up, use **Compact** or start a **New chat**.
+
+### Coming from LM Studio or llama.cpp
+
+- A `.rad` file is a Radiance container, Brilliance's model format. It isn't a GGUF; Discover and the
+  Recommended list find `.rad` builds.
+- IQ4R and IQ8R are quant levels, like Q4 and Q8.
+- A profile is a model preset plus its launch settings.
+- TP2 and TP4 mean a model split across 2 or 4 GPUs.
+- The local API is OpenAI-compatible at `/v1` with a bearer key (see the next section).
 
 ## Connect a local API client
 

@@ -1,4 +1,4 @@
-/* core/pipe_tokens.h -- the committed tokens of a pipeline-parallel PROTOTYPE's decode, from the
+/* core/pipe_tokens.h -- PP2XTP2 (hugypufy), whole file: the committed tokens of a pipeline-parallel PROTOTYPE's decode, from the
  * engine that holds a model's last layers to the one that holds its first (RADIANCE_PIPE_STAGE).
  *
  * Ported from hugypufy/radiance, branch pp2xtp2 (Apache-2.0), the work of hugypufy; Brilliance

@@ -56,6 +56,9 @@ LICENCE_LINK_RE = re.compile(r"/terms/licenses/([A-Za-z0-9_.-]+)")
 RENAME_RE = re.compile(r"third_party\s+RENAME\s+([A-Za-z0-9_.+-]+)\)?")
 HIP_DLLS = {"amdhip64_7.dll", "amd_comgr.dll", "rocm_kpack.dll"}
 HIP_KERNELS = {"share/radiance/kernels/" + name + ".dll" for name in ("libr3d", "libr4d", "libhalo", "libgeneric")}
+# ERNIE-5.5's kernel library (plugin/ernie55) ships in a plugin home of its own, not in share/radiance/kernels.
+ERNIE55_KERNEL = "share/radiance-ernie55/kernels/libr4d_ernie55.dll"
+HIP_KERNELS.add(ERNIE55_KERNEL)
 COMGR_LICENCE = "amd_comgr.LICENSE.txt"
 FFMPEG_LICENCE = "ffmpeg.LICENSE.txt"
 BUILD_LICENCES = {COMGR_LICENCE, FFMPEG_LICENCE}
@@ -483,9 +486,10 @@ def check_gpu_code(pkg, rep):
     for rel, sets in sorted(bad.items()):
         rep.err("GPU code", "%s has an offload bundle with chip code for %s; every bundle must hold exactly %s"
                 % (rel, ", ".join(sorted(sets)), named))
-    kernel = "share/radiance/kernels/libr4d.dll"
-    if os.path.isfile(os.path.join(pkg, kernel)) and not modules.get(kernel):
-        rep.err("GPU code", "%s holds no %s code objects" % (kernel, named))
+    # libr4d_ernie55: ERNIE-5.5's own kernel plugin (plugin/ernie55), fat for both chips like libr4d.
+    for kernel in ("share/radiance/kernels/libr4d.dll", ERNIE55_KERNEL):
+        if os.path.isfile(os.path.join(pkg, kernel)) and not modules.get(kernel):
+            rep.err("GPU code", "%s holds no %s code objects" % (kernel, named))
     rep.ok("GPU code", "%d modules, %d offload bundles, each with exactly %s code (%d chip entries)"
            % (len(modules), sum(modules.values()), named, entries))
 

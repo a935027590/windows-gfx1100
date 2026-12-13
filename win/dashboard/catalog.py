@@ -32,6 +32,23 @@ def scalar(value):
     return re.split(r"\s+#", value, 1)[0].strip().strip("\"'")
 
 
+INTEGRATED_MEMORY = 2 * 1024**3
+# AMD's names for integrated graphics: "AMD Radeon(TM) Graphics", "Radeon 890M Graphics", "Radeon Vega 8".
+INTEGRATED_NAME = re.compile(r"radeon\s*(?:\(tm\)\s*)?(?:graphics|\d{3,4}m\b|vega\b)", re.I)
+
+
+def integrated_adapter(name, memory, known=True):
+    """Whether an adapter is integrated graphics. Windows records only the dedicated carve-out, and an
+    APU's can be exactly 2 GiB, so 2 GiB or less counts as integrated, as does no dedicated memory at all
+    (shared system memory only) and an integrated-graphics name. When the driver key couldn't be read
+    (known False), a card isn't hidden just because its memory is unknown."""
+    if INTEGRATED_NAME.search(name or ""):
+        return True
+    if memory is None:
+        return known
+    return memory <= INTEGRATED_MEMORY
+
+
 def windows_adapters():
     """Read the present PCI display devices from SetupAPI without loading HIP."""
     if os.name != "nt":
@@ -81,22 +98,21 @@ def windows_adapters():
             name = description(info, 0xC) or description(info, 0) or "AMD display adapter"
             name = name.rsplit(";", 1)[-1]
             memory = None
+            known = False
             driver = description(info, 0x9)
             if driver:
                 try:
                     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
                                         r"SYSTEM\CurrentControlSet\Control\Class" + "\\" + driver) as key:
+                        known = True
                         memory, _ = winreg.QueryValueEx(key, "HardwareInformation.qwMemorySize")
                         if isinstance(memory, bytes):
                             memory = int.from_bytes(memory, "little")
                 except OSError:
                     pass
             memory = memory if type(memory) is int and memory > 0 else None
-            # Windows reports the small dedicated carve-out, not the shared-memory budget.
-            # This is also the distinction used by the Windows PPC inventory.
-            integrated = memory is not None and memory < 2 * 1024**3
             devices.append({"bus": int.from_bytes(bus, "little"), "name": name,
-                            "bytes": memory, "integrated": integrated})
+                            "bytes": memory, "integrated": integrated_adapter(name, memory, known)})
     finally:
         api.SetupDiDestroyDeviceInfoList(group)
     return sorted(devices, key=lambda item: item["bus"])
@@ -213,11 +229,28 @@ class Profile:
                 "detected": str(selected) if selected is not None else None,
                 "detected_bytes": detected_bytes,
                 "defaults": {k: options[k] for k in ("tp", "max-model-len", "max-num-seqs") if k in options},
+                "placement": options.get("placement") or None,
             })
-        return {"title": self.title, "source": self.source, "entries": entries,
+        try:
+            host_bytes = self.switch_host_bytes(text) if len(entries) == 1 else None
+        except (ValueError, TypeError):
+            host_bytes = None
+        return {"title": self.title, "source": self.source, "entries": entries, "host_bytes": host_bytes,
                 "download_gib": self.download_gib,
                 "downloads": downloads if primary and len(entries) == 1 else [],
                 "generated_fetch": generated_fetch}
+
+    def switch_host_bytes(self, source):
+        """Estimate explicit host tiers and engine allowances, without touching a GPU."""
+        lines = source.splitlines()
+        (start, end), = models_in(lines)
+        options = {match[1]: scalar(match[2]) for line in lines[start + 1:end]
+                   if (match := SETTING.fullmatch(line))}
+        tiers = sum(int(options.get(key, 0)) for key in ("host-pool-mib", "expert-ram-mib", "prefix-cache-mib"))
+        floor = max(6144, int(options.get("host-headroom-mib", 0)))
+        ppc = re.search(r"^  process-per-card:\s*(true|yes|on|1)\b", source, re.M | re.I)
+        followers = max(0, int(options.get("tp", 1)) - 1) if ppc else 0
+        return (floor + tiers + 8192 + followers * 2048) << 20
 
     def tuned(self, source, context, parallel):
         lines = source.splitlines()

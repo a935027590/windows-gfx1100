@@ -1230,7 +1230,7 @@ void* rad_dev_map_file(int fd, int64_t foff, int64_t bytes) {
     }
     return p;
 }
-void* rad_dev_map_shared(const char* name, int64_t bytes, int* created) {
+void* rad_dev_map_shared(const char* name, int64_t bytes, int* created) {  // PP2XTP2: Brilliance
     if (created) *created = 0;
     const auto f = dev()->map_shared;
     if (!f) {

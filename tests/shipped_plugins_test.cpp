@@ -452,6 +452,45 @@ TEST(libr4ds_rows_that_chain_acquire_for_themselves) {
     }
 }
 
+/* Brilliance: libr4d_ernie55 (plugin/ernie55, RadianceErnie55's library) is built into a plugin home of its
+ * own (radiance_home_ernie55 beside radiance_home), so the stock home never holds it; win\serve.ps1 puts that
+ * home first for a profile whose kernels: list names it. Over that search path it loads beside libr4d in the
+ * order the ERNIE profiles name them (kernels: libr4d_ernie55,libr4d,...): its rows come first, an op only it
+ * implements is served by it, and it declares no collective: ERNIE's all-reduce stays libr4d's, whose DLL
+ * core finds by name. */
+TEST(libr4d_ernie55_ranks_ahead_of_libr4d_and_leaves_it_the_collectives) {
+#ifndef RAD_TEST_HAS_LIBR4D_ERNIE55
+    SKIP("this build makes no libr4d_ernie55");
+#endif
+    namespace fs = std::filesystem;
+    CHECK(!fs::exists(dir_of("kernels") + "/libr4d_ernie55.dll") && !fs::exists(dir_of("kernels") + "/libr4d_ernie55.so"));
+    const std::string ernie = home() + "/../radiance_home_ernie55/kernels";
+    Registry r;
+    const int st = r.load_dirs({ ernie, dir_of("kernels") }, { "libr4d_ernie55", "libr4d", "libref" });
+    if (!r.plugin("libr4d_ernie55") || !r.plugin("libr4d")) {
+        (void)st;
+        ARTIFACT_MISSING("libr4d_ernie55 under " + ernie + " and libr4d under " + dir_of("kernels"));
+    }
+    CHECK(r.plugin("libr4d_ernie55")->order < r.plugin("libr4d")->order);
+    int own = 0;
+    for (const KernelRow& k : r.rows()) {
+        if (k.plugin != "libr4d_ernie55") continue;
+        ++own;
+        CHECK(!k.collective);
+        if (k.collective) fprintf(stderr, "    %s is a collective row\n", k.info->name);
+    }
+    CHECK(own > 0);
+    for (const char* op : { "hca_q_norm_rope", "hca_irope_vha_partial", "vha_finish_had_quant_i8g" }) {
+        const std::vector<const KernelRow*>* rows = r.rows_for(op);
+        REQUIRE(rows != nullptr);
+        REQUIRE(!rows->empty());
+        CHECK_EQ(rows->front()->plugin, std::string("libr4d_ernie55"));
+    }
+    const std::vector<const KernelRow*>* ar = r.rows_for("all_reduce");
+    REQUIRE(ar != nullptr);
+    for (const KernelRow* k : *ar) CHECK(k->plugin != "libr4d_ernie55");
+}
+
 /* Host-side parameter and alignment guards on HIP kernel plugins must refuse unsupported
  * parameters and misaligned buffers before launching any device kernel. */
 TEST(hip_kernel_plugins_reject_unsupported_params_and_misaligned_inputs) {

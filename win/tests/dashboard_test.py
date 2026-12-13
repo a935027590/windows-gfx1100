@@ -4,6 +4,7 @@ import base64
 import sys
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import threading
@@ -15,7 +16,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dashboard"))
 from attachments import MAX_ATTACHMENT_BYTES, data_url, media_urls
-from catalog import Catalog
+from catalog import Catalog, integrated_adapter
 from dashboard import (WELCOME_DOCUMENTS, CompletionMetrics, Dashboard, Server, client_api_key,
                        desktop_control, model_file, user_dir, welcome_document, working_folder)
 from goose_chat import GooseChat, GooseError, Session
@@ -60,6 +61,76 @@ class ReadinessTests(unittest.TestCase):
             status = app.status()
             self.assertEqual((status["stage"], status["message"], status["ready"]), (stage, str(error), False))
 
+    def test_failed_update_reopens_sandbox_after_scheduler_stops(self):
+        for drained in (True, False):
+            with self.subTest(drained=drained):
+                app = self.dashboard(False)
+                app.process = None
+                app.scheduler = Mock()
+                app.scheduler.drain.return_value = drained
+                offered = {"confirmation": "fixture"}
+                app.updates.read_offer = Mock(return_value={"outcome": "available", "candidate": offered})
+                app.updates.install_package = Mock(return_value=subprocess.CompletedProcess([], 1, "", "failed"))
+                app.updates.install(offered, True)
+                self.assertFalse(app.closing)
+                self.assertFalse(app.recipe_runs.closed)
+                self.assertIsNone(app.chat.composer.current(None))
+                self.assertEqual(app.updates.phase, "idle")
+                self.assertTrue(app.updates.error)
+                if drained:
+                    app.updates.install_package.assert_called_once_with("fixture")
+                    app.scheduler.start.assert_called_once_with()
+                else:
+                    app.updates.install_package.assert_not_called()
+                    app.scheduler.start.assert_not_called()
+
+    def test_engine_probe_keeps_original_endpoint_across_switch(self):
+        app = self.dashboard(False)
+        app.key = "fixture"
+        connection = Mock()
+        response = connection.getresponse.return_value
+        response.status = 200
+
+        def switched(_size):
+            app.engine_port, app.key = 18112, "replacement"
+            app.advance_engine_generation()
+            return b'{"data":[{"id":"old","state":"ready"}]}'
+
+        response.read.side_effect = switched
+        with patch("dashboard.http.client.HTTPConnection", return_value=connection) as connect:
+            status = app.status()
+        self.assertFalse(status["ready"])
+        self.assertEqual(status["engine_port"], 18112)
+        self.assertTrue(connect.called)
+        self.assertTrue(all(call.args[1] == 18111 for call in connect.call_args_list))
+
+    def test_stop_completes_during_status_without_generation_change(self):
+        app = self.dashboard(False)
+        app.stage = "stopping"
+
+        def stopped():
+            if app.refresh.call_count == 2:
+                app.process, app.stage, app.message = None, "idle", "Model stopped."
+
+        app.refresh = Mock(side_effect=stopped)
+        status = app.status()
+        self.assertEqual((status["stage"], status["message"]), ("idle", "Model stopped."))
+        self.assertTrue(status["can_start"])
+        self.assertIsNone(status["active"])
+
+    def test_malformed_model_list_is_unavailable_not_loading(self):
+        app = self.dashboard(True)
+        with patch("dashboard.http.client.HTTPConnection") as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            for payload in (b'{}', b'{"data":{}}', b'not json', b'\xff'):
+                response.read.return_value = payload
+                status = app.status()
+                self.assertEqual(status["stage"], "unavailable")
+                self.assertIn("invalid model list", status["message"])
+            response.read.return_value = b'{"data":[]}'
+            self.assertEqual(app.status()["stage"], "not_ready")
+
     def test_private_and_client_keys_are_redacted(self):
         app = self.dashboard(False)
         app.generation = 3
@@ -88,7 +159,7 @@ class ReadinessTests(unittest.TestCase):
             "/admin/fleet": {"models": [{"id": "tiny", "cards": [0], "vram_bytes_by_card": {"0": 14 << 30}}],
                              "cards": [card]},
         }
-        app.read_engine = Mock(side_effect=lambda route, _key: responses[route])
+        app.read_engine = Mock(side_effect=lambda route, _key, _port: responses[route])
         active = app.status()["active"]
         self.assertEqual((active["profile"], active["title"], active["chat_model"]),
                          ("tiny-1card", "Tiny Chat", "tiny"))
@@ -106,6 +177,57 @@ class ReadinessTests(unittest.TestCase):
         app.api_enabled = True
         with self.assertRaisesRegex(ValueError, "key you configured"):
             app.live_monitor({"action": "copy-key", "generation": 5})
+
+    def test_switch_checks_before_stop_without_loading_or_reserving_the_current_port(self):
+        app = self.dashboard(False)
+        with tempfile.TemporaryDirectory() as scratch, patch("dashboard.subprocess.run") as check, \
+                patch("dashboard.host_memory") as memory:
+            root = Path(scratch)
+            model = root / "other model.rad"
+            model.touch()
+            profile = root / "profiles/other.yaml"
+            profile.parent.mkdir()
+            profile.write_text("server:\n  process-per-card: true\nmodels:\n  other:\n    model: other.rad\n"
+                               "    tp: 2\n    host-pool-mib: 2048\n    expert-ram-mib: 1024\n"
+                               "    prefix-cache-mib: 1024\n    host-headroom-mib: 7168\n", encoding="utf-8")
+            app.root = root / "state"
+            app.catalog = Catalog(root, root / "user")
+            current = app.process
+            body = {"profile": "other", "model_path": str(model), "buses": "3,9", "context": 4096,
+                    "expected_generation": app.generation, "engine_port": app.engine_port, "drafting": "off"}
+            with self.assertRaisesRegex(ValueError, "server changed"):
+                app.check_switch({**body, "expected_generation": -1})
+            with self.assertRaisesRegex(ValueError, "existing local"):
+                app.check_switch({**body, "model_path": str(root / "missing.rad")})
+            with socket.socket() as occupied:
+                occupied.bind(("127.0.0.1", 0))
+                occupied.listen()
+                with self.assertRaisesRegex(ValueError, "unavailable"):
+                    app.check_switch({**body, "engine_port": occupied.getsockname()[1]})
+            check.assert_not_called()
+            check.return_value = SimpleNamespace(returncode=1, stdout=b"")
+            with self.assertRaisesRegex(ValueError, "validation"):
+                app.check_switch(body)
+            check.return_value = SimpleNamespace(returncode=0, stdout=b"serve: WARNING: sidecar is missing: x")
+            with self.assertRaisesRegex(ValueError, "missing"):
+                app.check_switch(body)
+            check.return_value = SimpleNamespace(returncode=0, stdout=b"")
+            memory.return_value = {"available": (21 << 30) - 1}
+            with self.assertRaisesRegex(ValueError, "21.0 GiB"):
+                app.check_switch(body)
+            memory.return_value = {"available": 21 << 30}
+            with patch("dashboard.check_engine_port") as probe:
+                app.check_switch(body)
+                probe.assert_not_called()
+            args = check.call_args.args[0]
+            self.assertIn("-Check", args)
+            self.assertNotIn("-Bus", args)
+            self.assertNotIn("-Fetch", args)
+            self.assertIn(str(model), args)
+            self.assertFalse(Path(args[args.index("-Profile") + 1]).exists())
+            self.assertIs(app.process, current)
+            self.assertEqual(app.generation, body["expected_generation"])
+            self.assertEqual(app.stage, "starting")
 
     def test_user_managed_key_sources(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -464,7 +586,7 @@ class HistoryTests(unittest.TestCase):
             data = UserData(folder)
             self.assertEqual(data.read()["preferences"],
                              {"schema": 1, "view": "models", "welcome_seen": True, "welcome_hidden": False,
-                              "theme": "dark", "model_scan": {}})
+                              "theme": "dark", "model_scan": {}, "discover_hidden": False})
             self.assertEqual(preferences.with_suffix(".json.schema-0.bak").read_bytes(), original)
             self.assertFalse((folder / "contacts.json").exists())
             data.set_welcome_hidden(True)
@@ -527,6 +649,38 @@ class UpdateStatusTests(unittest.TestCase):
             updates.cache_file.write_text("{}", encoding="utf-8")
             updates.snapshot()
             self.assertEqual(updates.read_offer.call_count, 3)
+
+
+class AdapterKindTests(unittest.TestCase):
+    def test_integrated_graphics_is_never_a_card(self):
+        gib = 1 << 30
+        cases = [("AMD Radeon AI PRO R9700", 32 * gib, True, False),
+                 ("AMD Radeon RX 9060 XT", 16 * gib, True, False),
+                 ("AMD Radeon RX 7600M XT", 8 * gib, True, False),
+                 # An APU whose firmware carve-out is exactly 2 GiB.
+                 ("AMD Radeon(TM) Graphics", 2 * gib, True, True),
+                 ("Some AMD adapter", 2 * gib, True, True),
+                 ("Some AMD adapter", 512 << 20, True, True),
+                 ("AMD Radeon 890M Graphics", 4 * gib, True, True),
+                 ("AMD Radeon Vega 8", 4 * gib, True, True),
+                 # Shared system memory only: no dedicated size recorded.
+                 ("Some AMD adapter", None, True, True),
+                 # The driver key couldn't be read: don't hide what may be a card.
+                 ("AMD Radeon RX 9070", None, False, False)]
+        for name, memory, known, integrated in cases:
+            with self.subTest(name=name, memory=memory, known=known):
+                self.assertIs(integrated_adapter(name, memory, known), integrated)
+
+    def test_estimate_refuses_integrated_graphics(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        app = Dashboard(SimpleNamespace(desktop=True, user_dir=Path(scratch.name) / "user", state_dir=None,
+                                        observe=None, engine_port=8001, port=1, exe=None, goose=None, model_dir=[]))
+        igpu = {"bus": 33, "name": "AMD Radeon(TM) Graphics", "bytes": 2 << 30,
+                "integrated": integrated_adapter("AMD Radeon(TM) Graphics", 2 << 30)}
+        with patch("dashboard.windows_adapters", return_value=[igpu]), \
+                self.assertRaisesRegex(ValueError, "discrete GPU"):
+            app.run_estimate("tiny", None, "Built-in", Path("tiny.rad"), 33, None, None, "off", 0)
 
 
 class MemoryEstimateTests(unittest.TestCase):

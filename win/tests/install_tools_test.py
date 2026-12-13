@@ -44,14 +44,15 @@ check(data["first_test"]["family"] == "MiniCPM5-2B", "the first test has a displ
 check(data["recommended"], "there are recommended profiles")
 for e in data["recommended"]:
     check(e["download_gib"] and e["download_gib"] > 0, "%s has a download size" % e["profile"])
-    check(e["total_tok_s"] is not None, "%s has a speed" % e["profile"])
+    # A 16 GB card variant (README's "16 GB cards" row) has no speed card figure; every other entry has one.
+    check(e["total_tok_s"] is not None or e["profile"].endswith("-16g"), "%s has a speed" % e["profile"])
     check(os.path.isfile(os.path.join(REPO, "win", "profiles", e["profile"] + ".yaml")), "%s is a profile" % e["profile"])
 for k, prof in data["suggested"].items():
     same = [e for e in data["recommended"] if str(e["tp"]) == k]
     pick = [e for e in same if e["profile"] == prof]
     check(len(pick) == 1, "the %s-card suggestion %s is recommended for %s cards" % (k, prof, k))
     if pick:
-        check(pick[0]["total_tok_s"] == max(e["total_tok_s"] for e in same), "the %s-card suggestion is the fastest" % k)
+        check(pick[0]["total_tok_s"] == max(e["total_tok_s"] for e in same if e["total_tok_s"] is not None), "the %s-card suggestion is the fastest" % k)
 check(set(data["suggested"]) >= {"1", "2", "4"}, "a suggestion for 1, 2 and 4 cards: %s" % data["suggested"])
 
 sm = load("scoop_manifest")

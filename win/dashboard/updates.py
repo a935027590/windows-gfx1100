@@ -246,8 +246,7 @@ class Updates:
                     self.phase = "installed"
             except (OSError, ValueError, subprocess.TimeoutExpired) as error:
                 if gated:
-                    with self.app.lock:
-                        self.app.closing = False
+                    self.app.resume_after_failed_update()
                 self.failed(error)
 
     def install_package(self, confirmation):

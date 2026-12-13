@@ -3527,6 +3527,22 @@ int Engine::plan() {
                          "the card places only the trunk's experts",
                          humanb(draft_max).c_str(), (long long)add);
             }
+        } else if (cfg_.draft_expert_placement == "vram") {
+            int64_t draft_max = 0;
+            for (const WeightFootprint& wf : wfs) draft_max = std::max(draft_max, wf.draft_experts);
+            if (draft_max == 0 && cfg_.draft_expert_placement_given) {
+                RAD_ERR("--draft-expert-placement vram: this model declares no draft head with "
+                        "routed experts");
+                return RAD_E_INVAL;
+            }
+            if (draft_max > 0) {
+                for (size_t i = 0; i < facts.size(); ++i)
+                    facts[i].expert_floor = std::max(facts[i].expert_floor,
+                                                     wfs[i].draft_experts + wfs[i].expert_spare);
+                RAD_INFO("placement: --draft-expert-placement vram reserves at least %s of VRAM a "
+                         "rank so all drafter experts stay permanently resident on the card",
+                         humanb(draft_max).c_str());
+            }
         }
         /* The n-gram table was counted off the card; on it, every rank holds the whole table. */
         if (cfg_.ngram_resolved == TablePlacement::Vram)
@@ -4271,7 +4287,7 @@ int Engine::start() {
     EngineScope es(owner_, cfg_.served_model_name.c_str());
     /* Brilliance (0.4.2): the 2xTP2 pipeline prototype's refusals that need nothing loaded, before
      * anything is (Engine::pipe_role repeats them and opens the link once serving). */
-    {
+    {  // PP2XTP2: Brilliance
         const char* st = std::getenv("RADIANCE_PIPE_STAGE");
         const char* rq = std::getenv("RADIANCE_PIPE_REQUIRED");
         const char* pc = std::getenv("BRILLIANCE_PPC");
@@ -4587,7 +4603,7 @@ int Engine::start() {
         d.slot        = slot_base_ + r->index;
         d.world_size  = cfg_.tp;
         d.device      = r->device;
-        /* The pipeline-parallel prototype (RADIANCE_PIPE_STAGE, arch/common/rad_pipe_relay.h)
+        /* PP2XTP2 (hugypufy): The pipeline-parallel prototype (RADIANCE_PIPE_STAGE, arch/common/rad_pipe_relay.h)
          * copies and waits from inside the architecture's step, so its passes are issued live:
          * a recorded pass is replayed without one. */
         if (std::getenv("RADIANCE_PIPE_STAGE")) d.record_passes = false;

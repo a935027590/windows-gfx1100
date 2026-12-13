@@ -1342,6 +1342,25 @@ TEST(the_embedding_is_ram_or_vram_and_the_ngram_table_takes_four) {
     CHECK_EQ(parse({ "--ngram-placement" }, &c), RAD_E_INVAL);
 }
 
+/* RadianceErnie55 043aff6: --draft-expert-placement takes vram beside auto and host; auto stays
+ * the default, and anything else is refused. */
+TEST(the_draft_expert_placement_is_auto_vram_or_host) {
+    Config d;
+    CHECK_EQ(parse({}, &d), RAD_OK);
+    CHECK(d.draft_expert_placement == "auto");
+    CHECK(!d.draft_expert_placement_given);
+    for (const char* ok : { "auto", "vram", "host" }) {
+        Config c;
+        CHECK_EQ(parse({ "--draft-expert-placement", ok }, &c), RAD_OK);
+        CHECK(c.draft_expert_placement == ok);
+        CHECK(c.draft_expert_placement_given);
+    }
+    for (const char* bad : { "VRAM", "ram", "disk", "" }) {
+        Config c;
+        CHECK_EQ(parse({ "--draft-expert-placement", bad }, &c), RAD_E_INVAL);
+    }
+}
+
 /* ram=DIR is ram whose pinned copy is a shared file in DIR; a later plain placement drops the
  * directory, and no other tier takes one. */
 TEST(the_ngram_table_takes_a_directory_for_a_shared_ram_copy) {

@@ -20,6 +20,8 @@
     the CPU        -Cpu: no card asked or shown, the host backend, the CPU kernels and no drafting
                    over any profile, in radiance's own reading; no CPU start without it
     the model      -Model over the profile's model: (one model, or -ModelName's of several)
+    ERNIE's home   a profile whose kernels: names libr4d_ernie55 gets its plugin home first on the
+                   search path, and no other profile does; a start without that home stops
 #>
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
@@ -156,6 +158,37 @@ try {
   Check (Has $o "radiance reads $p1 itself: to change a model while it runs, edit that file and run tools\reload-server.ps1") "the start says which file a reload reads:`n$o"
   $r = Serve @($p1, '-WhatIf', '-Exe', $Exe)
   Check ((Has $r.Out "--config `"$p1`"") -and -not (Has $r.Out 'brilliance-layout')) "-WhatIf runs the profile itself, no Temp copy:`n$($r.Out)"
+
+  # ======================================================================= ERNIE-5.5's plugin home
+  # libr4d_ernie55 (plugin\ernie55) lives in a home of its own (radiance_home_ernie55 in a build tree,
+  # share\radiance-ernie55 in a package). A profile whose kernels: list names it gets that home first on
+  # the search path; a profile that does not (a commented mention included) is left as it was. A stub
+  # tree stands in for the build: bin\radiance.cmd, radiance_home and the ERNIE home.
+  $etree = Join-Path $tmp 'ernie tree'
+  New-Item -ItemType Directory (Join-Path $etree 'bin'), (Join-Path $etree 'radiance_home\kernels'), (Join-Path $etree 'radiance_home_ernie55\kernels') | Out-Null
+  $estub = Join-Path $etree 'bin\radiance.cmd'
+  [IO.File]::WriteAllText($estub, "@if defined RADIANCE_HOME (echo home=%RADIANCE_HOME%) else (echo home=unset)`r`n@exit /b 0`r`n")
+  $edll = Join-Path $etree 'radiance_home_ernie55\kernels\libr4d_ernie55.dll'
+  foreach ($f in $edll, (Join-Path $etree 'radiance_home\kernels\libavx.dll'), (Join-Path $etree 'radiance_home\kernels\libref.dll')) {
+    [IO.File]::WriteAllBytes($f, [byte[]]@(0))   # names only: the stub loads nothing (-Cpu asks for the CPU pair)
+  }
+  $ehome = (Resolve-Path -LiteralPath (Join-Path $etree 'radiance_home_ernie55')).Path
+  $shome = (Resolve-Path -LiteralPath (Join-Path $etree 'radiance_home')).Path
+  $pe = Join-Path $tmp 'ernie named.yaml'
+  [IO.File]::WriteAllText($pe, "server:`n  host: 127.0.0.1`n  port: 18373`n  kernels: libr4d_ernie55,libr4d,spechub`nmodels:`n  a:`n    model: $model`n")
+  $pn = Join-Path $tmp 'ernie not named.yaml'
+  [IO.File]::WriteAllText($pn, "#   kernels: libr4d_ernie55,libr4d   a comment, not the list`nserver:`n  host: 127.0.0.1`n  port: 18373`n  kernels: libr4d,libref`nmodels:`n  a:`n    model: $model`n")
+  $r = Serve @($pe, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -eq 0 -and (Has $r.Out "home=$ehome;$shome")) "a profile naming libr4d_ernie55 gets the ERNIE home ahead of the stock one:`n$($r.Out)"
+  $r = Serve @($pe, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = 'X:\stock home' }
+  Check ($r.Rc -eq 0 -and (Has $r.Out "home=$ehome;X:\stock home")) "the ERNIE home goes ahead of the caller's RADIANCE_HOME:`n$($r.Out)"
+  $r = Serve @($pn, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -eq 0 -and (Has $r.Out 'home=unset')) "a profile not naming libr4d_ernie55 leaves the search path alone:`n$($r.Out)"
+  Remove-Item -LiteralPath $edll
+  $r = Serve @($pe, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -ne 0 -and (Has $r.Out 'no ERNIE-5.5 plugin home') -and -not (Has $r.Out 'home=')) "a start without the ERNIE home stops before radiance:`n$($r.Out)"
+  $r = Serve @($pe, '-Exe', $estub, '-Cpu') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -eq 0 -and -not (Has $r.Out 'no ERNIE-5.5 plugin home')) "-Cpu needs no ERNIE home:`n$($r.Out)"
 
   # ======================================================================= a caller's 2>&1 (5.1)
   # serve.ps1 ... -Check 2>&1 at a 5.1 prompt: radiance writes its lines to stderr, which used to

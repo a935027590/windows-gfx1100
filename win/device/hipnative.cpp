@@ -786,7 +786,7 @@ void* n_map_file(int fd, int64_t foff, int64_t bytes) {
  * locked in place and count against the pin limit). Two processes that map one name each register
  * their own view, so each card copies straight into and out of the memory both see. The section
  * goes away with its last view. Freed by rad_dev_free(p, RAD_MEM_HOST_MAPPED) through unmap_file. */
-void* n_map_shared(const char* name, int64_t bytes, int* created) {
+void* n_map_shared(const char* name, int64_t bytes, int* created) {  // PP2XTP2: Brilliance
     if (created) *created = 0;
     if (!name || !*name || bytes <= 0) {
         device_set_error("rad_dev_map_shared: a name and a positive size are needed");
@@ -3033,7 +3033,7 @@ const DeviceBackend* hipnative_backend_if_present(void) {
         g_nat.gate_room = nullptr;
         g_nat.event_dma = nullptr;
         g_nat.map_file = n_map_file;   /* a file view registered with HIP, above */
-        g_nat.map_shared = n_map_shared;   /* a named section registered with HIP, above */
+        g_nat.map_shared = n_map_shared;   /* PP2XTP2 (Brilliance): a named section registered with HIP, above */
         g_nat.stuck_ms = n_stuck_ms;   /* the stall watch, above: reported, never fatal here */
         g_nat.vmem_commit_host = nullptr;
         g_nat.vmem_swap = nullptr;

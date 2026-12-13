@@ -185,12 +185,12 @@ class ModelRoutes:
         app = self.app
         with app.lock:
             app.refresh()
-            generation, key = app.generation, app.key
+            generation, key, port = app.generation, app.key, app.engine_port
             running = not app.closing and (app.observe or app.process) and app.stage != "stopping"
         cards = None
         if running:
             try:
-                cards = app.model_cards(app.read_engine("/v1/models", key))
+                cards = app.model_cards(app.read_engine("/v1/models", key, port))
             except (OSError, ValueError):
                 pass
         with app.lock:

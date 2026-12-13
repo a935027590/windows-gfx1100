@@ -512,6 +512,20 @@ checkpoint (https://huggingface.co/tencent/Hy4-flash) and is distributed under t
 License, Version 1.0, retained in tests/data/chat/hy4flash/LICENSE, with the notice in
 tests/data/chat/hy4flash/NOTICE.
 
+ERNIE-5.5 (RadianceErnie55)
+---------------------------
+
+In 0.4.6 the ERNIE-5.5 architecture's work (arch/ernie55, its libr4d kernels as the separate
+kernel library libr4d_ernie55 (plugin/ernie55, share/radiance-ernie55 in the package), its
+libgeneric and kernelcommon kernels, the libref and libavx references, the op schemas, the
+tests and --draft-expert-placement vram) was ported into Brilliance from Code000-211/RadianceErnie55
+(https://github.com/Code000-211/RadianceErnie55) at commit 872fcbaf, with the open pull requests
+#8 (1f3094f3), #10 (d0bed245), #11 (5df44a90) and the DSpark part of #13 (34ab3ca5). It is a fork
+of radiance under the Apache License 2.0, by Code000 and its contributors, with pull requests by
+Pearcenator. Brilliance leaves out its all-reduce wire changes, its expert prefetch stream, its
+mHC kernels and the performance-only changes to kernels other models share; win/SUPPORT.md
+lists what was left out.
+
 Ling EXL3
 ---------
 
@@ -539,6 +553,19 @@ carries no licence file; its model card's metadata declares Apache-2.0, as does 
 directions were measured on, CaryPalmer/Kintsugi-Inkling-2-Mini (a derivative of Thinking
 Machines' Inkling-2-Mini, Apache-2.0). radiance's Apache-2.0 grant covers the code that loads and
 applies the file, not the file or its directions.
+
+Radiance Looper
+---------------
+
+arch/common/rad_loop_hook.h, arch/qwen4exp_fp8/loop/ and plugin/looper/loopk/ come from Radiance Looper
+(https://github.com/adamczhang/Radiance-Looper, commit 51df99a0), a fork of radiance under the same
+Apache-2.0 licence, copyright Deadcode and the radiance contributors. Brilliance builds them as the
+separate looper plugin home (plugin/looper, share/radiance-looper in the package). The flash-next
+mode implements the loop of alesha-pro's Looped-Qwen3.8-Flash-Next adapter
+(https://huggingface.co/alesha-pro/Looped-Qwen3.8-Flash-Next, MIT); the hc-cascade mode implements
+0xBakeer's HC-Cascade v4.0 for Qwen4-35B-A3B
+(https://huggingface.co/0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B, Apache-2.0). Neither adapter's
+weights are in the tree or the package. See docs/LOOP.md.
 
 The Brilliance Windows package with HIP includes AMD ROCm Core SDK DLLs. The package's
 third_party/THIRD-PARTY.md records those DLLs and their applicable component notices. The

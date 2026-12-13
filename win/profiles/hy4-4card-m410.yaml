@@ -12,7 +12,7 @@
 # card (keptn/hy4-flash-exl3, revision 39c05295) gives m410 a mean KL of 0.00730 and 97.55% top-1
 # agreement against bf16 over 160 documents.
 #
-# The routed experts are served by the ktqi kernels (plugin/ktqi, keptn42's radiance-ktq, built into
+# The routed experts are served by the ktqi kernels (plugin/ktq, keptn42's radiance-ktq, built into
 # Brilliance since 0.4.1): each card holds a 384-column share of every expert, read by
 # moe_ktq_gate_up / moe_ktq_down over the bf16 activation.
 #

@@ -38,6 +38,9 @@ class DashboardRaceBrowserTests(unittest.TestCase):
         root = self.root = Path(scratch.name).resolve()
         profile = root / "profiles/tiny.yaml"
         profile.parent.mkdir()
+        (profile.parent / "absent.yaml").write_text(
+            "# brilliance-fetch: fixture/absent abc1234 absent.rad\nmodels:\n  absent:\n"
+            f"    model: {root.as_posix()}/absent.rad\n    tp: 1\n", encoding="utf-8")
         self.model = root / "tiny.rad"
         self.model.write_bytes(b"RAD1")
         profile.write_text(f"models:\n  tiny:\n    model: {self.model.as_posix()}\n"

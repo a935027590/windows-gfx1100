@@ -158,12 +158,12 @@ public:
                 if (!ps[i]->session_label.empty()) labels_[(*ids)[i]] = ps[i]->session_label;
         }
         /* The pipeline prototype's first stage (set_prep): each request as that stage serves it. */
-        if (prep_)
+        if (prep_)  // PP2XTP2: Brilliance
             for (size_t i = 0; i < n; ++i) prep_(*ps[i]);
         /* The pipeline prototype's mirror (Engine::pipe_park) takes a request whole -- its id
          * stays, its sink waits -- and admits it when the planner's step does; the others go on
          * as they would. */
-        std::vector<size_t> add;
+        std::vector<size_t> add;  // PP2XTP2: hugypufy
         if (park_) {
             for (size_t i = 0; i < n; ++i)
                 if (!park_(ps[i])) add.push_back(i);
@@ -196,7 +196,7 @@ public:
     }
 
     void cancel(uint64_t id) override {
-        if (unpark_ && unpark_(id)) return;
+        if (unpark_ && unpark_(id)) return;  // PP2XTP2: hugypufy
         s_->cancel(id);
     }
     void reap(uint64_t id) override {
@@ -212,14 +212,14 @@ public:
     /* The engine's LoRA slot names, indexed the same as ReqStat::lora_slot and the metrics'
      * loras array. Wired by the engine beside the other callbacks. */
     void set_lora_names(std::function<std::vector<std::string>()> f) { lora_names_ = std::move(f); }
-    void set_intake(std::function<bool(std::unique_ptr<Request>&)> park,
+    void set_intake(std::function<bool(std::unique_ptr<Request>&)> park,  // PP2XTP2: hugypufy
                     std::function<bool(uint64_t)> unpark) {
         park_   = std::move(park);
         unpark_ = std::move(unpark);
     }
     /* Brilliance (0.4.2): a change made to every request before it is queued; the pipeline
      * prototype's first stage drops what only the last stage can answer (pipe_first_stage_prep). */
-    void set_prep(std::function<void(Request&)> prep) { prep_ = std::move(prep); }
+    void set_prep(std::function<void(Request&)> prep) { prep_ = std::move(prep); }  // PP2XTP2: Brilliance
     std::vector<std::string> lora_names() const override {
         return lora_names_ ? lora_names_() : std::vector<std::string>{};
     }
@@ -362,9 +362,9 @@ private:
     /* The pipeline prototype's mirror: `park` takes a request out of the scheduler's path, and
      * `unpark` fails one still taken when its client cancels it; both answer whether it was
      * theirs. Unset on any other serve. */
-    std::function<bool(std::unique_ptr<Request>&)> park_;
+    std::function<bool(std::unique_ptr<Request>&)> park_;  // PP2XTP2: hugypufy
     std::function<bool(uint64_t)>                  unpark_;
-    std::function<void(Request&)>                  prep_;
+    std::function<void(Request&)>                  prep_;  // PP2XTP2: Brilliance
 
     mutable std::mutex                        labels_mu_;
     std::unordered_map<uint64_t, std::string> labels_;

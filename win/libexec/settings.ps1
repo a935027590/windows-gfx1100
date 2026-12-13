@@ -232,7 +232,13 @@ function Get-BrlCards([string]$exe) {
   }
   if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "no radiance.exe at $exe to ask for the cards" }
   $out = Join-Path ([IO.Path]::GetTempPath()) ("brilliance-setup-cards-$PID-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt')
-  $p = Start-Process -FilePath $exe -ArgumentList "--list-cards --out `"$out`" --for-pid $PID" -WindowStyle Hidden -PassThru
+  # No zone check on the shell start (issue #22; serve.ps1's Get-HipDevices says why): a downloaded
+  # package's radiance.exe would otherwise raise a security warning, hidden in a hidden PowerShell.
+  $savedZone = [Environment]::GetEnvironmentVariable('SEE_MASK_NOZONECHECKS', 'Process')
+  [Environment]::SetEnvironmentVariable('SEE_MASK_NOZONECHECKS', '1', 'Process')
+  try {
+    $p = Start-Process -FilePath $exe -ArgumentList "--list-cards --out `"$out`" --for-pid $PID" -WindowStyle Hidden -PassThru
+  } finally { [Environment]::SetEnvironmentVariable('SEE_MASK_NOZONECHECKS', $savedZone, 'Process') }
   if (-not $p.WaitForExit(60000)) { throw "the HIP runtime did not answer within 60 s while listing the cards (pid $($p.Id), left running); close other GPU programs and try again" }
   $lines = @()
   if (Test-Path -LiteralPath $out) { $lines = @([IO.File]::ReadAllLines($out)); Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue }

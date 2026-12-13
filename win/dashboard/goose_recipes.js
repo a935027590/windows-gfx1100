@@ -159,7 +159,9 @@ function paintList() {
   const matches = entries.filter((entry) =>
     [entry.title, entry.description, entry.shortcut].some((value) => value.toLowerCase().includes(query)));
   list.replaceChildren();
-  status.textContent = matches.length ? "" : query ? "No recipes match your search." : "No saved recipes.";
+  status.textContent = matches.length ? "" : query ? "No recipes match your search." :
+    "Recipes save a prompt and settings you reuse. Choose New recipe to make one.";
+  document.querySelector(".recipes-body")?.classList.toggle("no-recipes", !entries.length);
   for (const entry of matches) {
     const item = element(list, "li");
     const button = element(item, "button", "", "recipe-list-item");

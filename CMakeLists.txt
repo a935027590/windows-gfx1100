@@ -481,7 +481,14 @@ add_subdirectory(plugin/spechub)
 add_subdirectory(plugin/glm)
 # ktq: KTQ / EXL3-V3 trellis kernels (ktqi), vendored from keptn42's radiance-ktq; the routed experts
 # of keptn's Hy4-flash EXL3 containers under Brilliance's own hyv4flash (rad_block_moe_q.h, format 15).
-add_subdirectory(plugin/ktqi)
+add_subdirectory(plugin/ktq)
+# The Radiance Looper as a standalone plugin home, radiance_home_looper (plugin/looper, docs/LOOP.md).
+add_subdirectory(plugin/looper)
+# libr4d_ernie55: ERNIE-5.5's kernel library from RadianceErnie55, kept apart from libr4d so the fork's
+# updates merge in place (plugin/ernie55/UPSTREAM.md). RDNA4 only; it skips itself on other targets.
+if(RAD_HIP_FOUND)
+  add_subdirectory(plugin/ernie55/libr4d_ernie55)
+endif()
 add_subdirectory(tools)
 if(RAD_BUILD_TESTS)
   enable_testing()

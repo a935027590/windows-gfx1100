@@ -132,12 +132,12 @@ radiance skips these as comments; `serve.ps1` reads them from the profile.
 
 | Setting | Meaning | Default | Values | Who | Read at |
 |---|---|---|---|---|---|
-| `# brilliance-env:` | variables `serve.ps1` sets for the server: `NAME=VALUE`, several separated by commas, as many lines as needed, no trailing comment. The same names `-Env` takes; `-Env` overrides. | none | NAME=VALUE list | operator | `win/serve.ps1:1195` |
-| `# brilliance-fetch:` | what `serve.ps1 -Fetch` fetches: `<owner/repo> <revision> [<file>]`; one line a profile | none | repo, revision, optional file | operator | `win/serve.ps1:1277` |
-| `# brilliance-fetch-draft:` | where a model's drafter of its own (its `draft-model:` file) comes from: `<owner/repo> <revision> [<file>]`, inside the model's entry, indented like its keys (so the Sandbox's entry carries it). When the file is missing, a start offers to download it with its size; `-Fetch` fetches it with the model. One line an entry | none: a missing drafter can only be served without | repo, revision, optional file | operator | `win/serve.ps1:1331` |
-| `# brilliance-draft-note:` | a line `serve.ps1` prints when the entry's drafter is missing: the speed it gives, how to make it. Inside the model's entry; as many lines as needed | none | text | operator | `win/serve.ps1:1334` |
-| `# brilliance-fetch-template:` | where a model's chat template file (its `override-chat-template:`, such as ERNIE-5.5's `ernie55-chat-template.jinja`) comes from: `<owner/repo> <revision> <file>`, inside the model's entry. When the profile's path is not there, a file of that name beside the model is used, else `-Fetch` fetches this one (checked like the model), else a copy a complete fetch left in the store; each substitution prints which file it used (`BRILLIANCE_MODEL_TEMPLATE`). A missing one is offered for download in a console; otherwise the start stops, naming this line. To use a template file of your own, point `override-chat-template:` at it (there is no switch for this). One line an entry | none | repo, revision, file | operator | `win/serve.ps1:1551` |
-| `# brilliance-fetch-sidecar:` | where a model's weight sidecar (its `weight-sidecar:` file, such as Mistral Medium 3.5's picture tower) comes from: `<owner/repo> <revision> [<file>]`, inside the model's entry. `-Fetch` fetches it with the model; a missing one is offered for download in a console, and otherwise the start stops naming the repository. One line an entry | none | repo, revision, optional file | operator | `win/serve.ps1:1465` |
+| `# brilliance-env:` | variables `serve.ps1` sets for the server: `NAME=VALUE`, several separated by commas, as many lines as needed, no trailing comment. The same names `-Env` takes; `-Env` overrides. | none | NAME=VALUE list | operator | `win/serve.ps1:1257` |
+| `# brilliance-fetch:` | what `serve.ps1 -Fetch` fetches: `<owner/repo> <revision> [<file>]`; one line a profile | none | repo, revision, optional file | operator | `win/serve.ps1:1339` |
+| `# brilliance-fetch-draft:` | where a model's drafter of its own (its `draft-model:` file) comes from: `<owner/repo> <revision> [<file>]`, inside the model's entry, indented like its keys (so the Sandbox's entry carries it). When the file is missing, a start offers to download it with its size; `-Fetch` fetches it with the model. One line an entry | none: a missing drafter can only be served without | repo, revision, optional file | operator | `win/serve.ps1:1393` |
+| `# brilliance-draft-note:` | a line `serve.ps1` prints when the entry's drafter is missing: the speed it gives, how to make it. Inside the model's entry; as many lines as needed | none | text | operator | `win/serve.ps1:1396` |
+| `# brilliance-fetch-template:` | where a model's chat template file (its `override-chat-template:`, such as ERNIE-5.5's `ernie55-chat-template.jinja`) comes from: `<owner/repo> <revision> <file>`, inside the model's entry. When the profile's path is not there, a file of that name beside the model is used, else `-Fetch` fetches this one (checked like the model), else a copy a complete fetch left in the store; each substitution prints which file it used (`BRILLIANCE_MODEL_TEMPLATE`). A missing one is offered for download in a console; otherwise the start stops, naming this line. To use a template file of your own, point `override-chat-template:` at it (there is no switch for this). One line an entry | none | repo, revision, file | operator | `win/serve.ps1:1613` |
+| `# brilliance-fetch-sidecar:` | where a model's weight sidecar (its `weight-sidecar:` file, such as Mistral Medium 3.5's picture tower) comes from: `<owner/repo> <revision> [<file>]`, inside the model's entry. `-Fetch` fetches it with the model; a missing one is offered for download in a console, and otherwise the start stops naming the repository. One line an entry | none | repo, revision, optional file | operator | `win/serve.ps1:1527` |
 
 ### `user\settings.json`: saved settings
 
@@ -248,26 +248,29 @@ What `kill -HUP` does on Linux: the running server rereads its `--config` (as `P
 | `-PlanJson` | Lists file paths and sizes in bytes as JSON for the Desktop download review, then exits before transferring files. | off | switch | internal | `win/libexec/hfget.ps1:90` |
 | `-KeepParts` | a split container (`.rad.part-NN` with `SHA256SUMS`): keep the parts after they are checked and joined | off (the parts are deleted once the joined file checks) | switch | user | `win/libexec/hfget.ps1:91` |
 
-### `tools\validate-gfx1200.ps1`: check the package on an RX 9060 (gfx1200) card
+### `tools\validate-rdna4.ps1`: check the package on an RX 9060 or RX 9070 card
 
-Runs the checks `docs\VALIDATE-GFX1200.md` describes on one card, in order, one process at a time: the
-card and its architecture, `device_test`, named `r4d_selftest` cases, and (with `-Model`) a MiniCPM5-2B
-load, one chat request and a Ctrl-Break stop. It stops before running anything on a card the package is
-not built for (exit 2). On a gfx1201 card it says it is meant for RX 9060 owners and runs the same steps
-as a general check, offering no issue. It writes `report.md` with personal details removed and, for a
-gfx1200 card, prints how to file it as a GitHub issue. It downloads nothing, posts nothing and never ends
-a process by force.
+Runs the checks `docs\VALIDATE-RDNA4.md` describes on one card, in order, one process at a time: the
+card (its name, VRAM and the VRAM already in use) and its architecture, `device_test`, named
+`r4d_selftest` cases, (with `-Model`) a MiniCPM5-2B load, one chat request and a Ctrl-Break stop, and
+(with `-Qwen4Model`, on a 16 GB card with 32 GB of RAM) the same for `qwen4-35b-1card-16g`. It stops
+before running anything on a card the package is not built for (exit 2). It sorts the card: an RX 9060
+series card (gfx1200) and an RX 9070 series card (gfx1201) get a prefilled issue link for their form; a
+Radeon AI PRO card, the maintainers' own, gets a general check and no issue. It writes `report.md` with
+personal details removed. It downloads nothing, posts nothing and never ends a process by force.
+`tools\validate-gfx1200.ps1`, the kit's 0.4.5 name, runs it with the same arguments.
 
-<!-- settings: ps:validate-gfx1200.ps1 -->
+<!-- settings: ps:validate-rdna4.ps1 -->
 
 | Setting | Meaning | Default | Values | Who | Read at |
 |---|---|---|---|---|---|
-| `-Bus` | the PCI bus of the card to check, as Device Manager shows it | the only discrete card; required with several | decimal bus | user | `win/gfx1200/validate-gfx1200.ps1:68` |
-| `-Model` | `minicpm5-2b-iq8r.rad` for the model, chat and stop steps | none: those steps are skipped | path | user | `win/gfx1200/validate-gfx1200.ps1:69` |
-| `-Port` | the loopback port the model step serves on; it must be free | 8000 | TCP port | user | `win/gfx1200/validate-gfx1200.ps1:70` |
-| `-Out` | the folder for `report.md` and every step's log | `user\validation\<date-time>` in the package | folder | user | `win/gfx1200/validate-gfx1200.ps1:71` |
-| `-StepTimeoutMin` | how long one test process may run before the kit stops waiting (exit 4). **Safety:** the process is left running, never ended by force | 20 | whole minutes | user | `win/gfx1200/validate-gfx1200.ps1:72` |
-| `-IgnoreOtherProcesses` | start although a `radiance`, `r4d_selftest` or `device_test` process is running; only when they use other cards | off | switch | user | `win/gfx1200/validate-gfx1200.ps1:73` |
+| `-Bus` | the PCI bus of the card to check, as Device Manager shows it | the only discrete card; required with several | decimal bus | user | `win/rdna4/validate-rdna4.ps1:81` |
+| `-Model` | `minicpm5-2b-iq8r.rad` for the model, chat and stop steps | none: those steps are skipped | path | user | `win/rdna4/validate-rdna4.ps1:82` |
+| `-Qwen4Model` | `qwen4-35b-a3b-iq4r-v4-df2.rad` for the qwen4 steps (`qwen4-35b-1card-16g`) | none: those steps are skipped | path | user | `win/rdna4/validate-rdna4.ps1:83` |
+| `-Port` | the loopback port the model steps serve on; it must be free | 8000 | TCP port | user | `win/rdna4/validate-rdna4.ps1:84` |
+| `-Out` | the folder for `report.md` and every step's log | `user\validation\<date-time>` in the package | folder | user | `win/rdna4/validate-rdna4.ps1:85` |
+| `-StepTimeoutMin` | how long one test process may run before the kit stops waiting (exit 4). **Safety:** the process is left running, never ended by force | 20 | whole minutes | user | `win/rdna4/validate-rdna4.ps1:86` |
+| `-IgnoreOtherProcesses` | start although a `radiance`, `r4d_selftest` or `device_test` process is running; only when they use other cards | off | switch | user | `win/rdna4/validate-rdna4.ps1:87` |
 
 ## The YAML profile
 
@@ -382,7 +385,7 @@ Read by `core/fleet/config.cpp`; durations are `250ms`, `30s`, `30m` or `2h`. A 
 | `strict-api` | `server:` | refuse a request field the server does not know with a 400 naming it. Off, unknown fields are ignored and named in the `X-Radiance-Ignored-Fields` response header | false (ignored) | true \| false (a switch) | operator | `core/config.cpp:1703` |
 | `process-per-card` | `server:` | serve the model with one process a card under a supervisor that never loads HIP, so each process may pin up to its one card's shared-memory budget less 2 GiB (PPC-1, `win\MEMORY-MANAGEMENT.md`). One model, tp 2 to 8; the model's own drafter (`num-speculative-tokens`, a block drafter's chain or a serial head) is carried; prompt lookup alone (`--spec-ngram`), `--draft-coupling`, tree drafters, the host prefix tier, LoRA, `p2p: on`, `tp-wire: wht6`, control vectors and `--expert-stats` are refused by name. `BRILLIANCE_PPC` overrides it either way | false | true \| false (a switch) | operator | `core/config.cpp:1680` |
 | `ppc-pin-limit-gib` | `server:` | the most a process-per-card job pins over all its processes (the mailbox sections counted once). With `BRILLIANCE_PPC_PIN_LIMIT_GIB` the lower wins; it only lowers: above the default (the ranks' own caps, and Available RAM less the floor and the processes' allowances) it is clamped with a warning. A plan past it is refused before any pin, naming the largest pool a rank that fits | the job's default | GiB above 0 | operator | `core/config.cpp:1686` |
-| `live` | `server:` | the live view: cards, throughput, draft acceptance, the expert plane. Redirected it prints one greppable key=value line instead | false | true \| false (a switch) | user | `core/config.cpp:1914` |
+| `live` | `server:` | the live view: cards, throughput, draft acceptance, the expert plane. Redirected it prints one greppable key=value line instead | false | true \| false (a switch) | user | `core/config.cpp:1916` |
 
 **A taken port is refused.** The server binds its `host` and `port` exclusively. If another server, or any
 other program, already listens on them, the start stops before serving, with
@@ -433,7 +436,7 @@ on Windows.
 | `expert-ram-mib` | a model (or `defaults:`) | with weights-disk-tier, keep up to N MiB (all ranks together) of the routed experts the cards and the host pool cannot hold in ordinary RAM, read and relaid once at load; a step copies them through the pinned read windows, and the rest stay on the drive. Refused unless 6 GiB of RAM stays free. | 0 | whole number | operator | `core/config.cpp:934` |
 | `expert-profile` | a model (or `defaults:`) | rank the expert plane by this radiance-expert-stats JSON's decode counts instead of the container's activation profile, which is prefill-heavy: decode-hot experts differ. The planner keeps the hottest resident; expert-pin-top makes a chosen slice unmovable. Brilliance: a relative path is taken from the YAML file's folder (a profile's expert profile ships beside it in `profiles\`) | none | file | operator | `core/config.cpp:1894` |
 | `expert-pin-top` | a model (or `defaults:`) | pin the hottest fraction F of the routed experts (0 < F <= 1) by expert-profile's share: heat never demotes them, so the decode-hot set stays resident while the rest streams. 0 is off | 0 (off) | number | operator | `core/config.cpp:1900` |
-| `draft-expert-placement` | a model (or `defaults:`) | where a draft head's (MTP/DSpark) routed experts live. host pins them in the host pool before any strategy runs, read in place like a pooled expert: the drafter's experts fit beside a trunk that already fills the card, instead of the strategy having to make room on the card. auto (the default) leaves them to the strategy | auto | auto \| host | operator | `core/config.cpp:1906` |
+| `draft-expert-placement` | a model (or `defaults:`) | where a draft head's (MTP/DSpark) routed experts live. host pins them in the host pool before any strategy runs, read in place like a pooled expert: the drafter's experts fit beside a trunk that already fills the card, instead of the strategy having to make room on the card. vram (RadianceErnie55) reserves card room for them at bring-up and pins them resident there ahead of the profiled trunk experts (multi-layer DSpark drafters; the start logs how many it pinned). auto (the default) leaves them to the strategy | auto | auto \| vram \| host | operator | `core/config.cpp:1906` |
 | `deterministic` | a model (or `defaults:`) | pin placement to the plan the loader made, so the resident set cannot change under the heat engine. The sampler is already order-independent and needs no pinning; note that this does NOT make the engine bit-reproducible across batch positions Not bit-reproducible across batch positions. | false | true \| false (a switch) | operator | `core/config.cpp:1099` |
 | `prefill-stage` | a model (or `defaults:`) | auto (default) \| on -- on also runs the prefill stager on a static plan (`deterministic: true`): a ring of two layers' pooled experts, kept out of the experts' VRAM, into which a prompt step of more than the largest arena level (1,024 tokens at 2,048 batched tokens) copies each routed layer ahead of it instead of the GEMMs reading the pinned pool in place. Output is bit-identical either way; the ring is refused, with an I line, when the experts it displaces would not fit the host pool. auto runs the stager only on a dynamic plan, as before; on changes nothing on a dynamic plan. Any tiered profile may opt in, process-per-card or one process. With `weights-disk-tier` and the dense weights on the card, on also charges the file tier's staging at the routed experts' width, so the pool holds the experts the ring displaces (placement differs from auto; output does not). | auto | auto \| on | operator | `core/config.cpp:1105` |
 | `copyless-residents` | a model (or `defaults:`) | keep a host copy of every movable expert for life (seeded at load), so demoting one is a drop with no card-to-host copy. The host pool must hold the whole expert plane. New in Radiance 2.6 **Safety:** pinned host memory for the whole expert plane, from the same budget as `host-pool-mib`. | false (the overflow pool) | true \| false (a switch) | operator | `core/config.cpp:1119` |
@@ -696,9 +699,9 @@ Where models are fetched to and how.
 |---|---|---|---|---|---|
 | `BRILLIANCE_HF_CACHE` | the model store: where a Hugging Face repo id (`model: owner/name`, `serve.ps1 -Fetch`, `hfget.ps1`) is fetched to, as `<store>\<owner>\<repo>`. `download-dir:` under `server:` and `serve.ps1 -ModelDir` take precedence. | unset: `XDG_CACHE_HOME\radiance\hf`, else `%LOCALAPPDATA%\radiance\hf` | folder | user | `core/hf_model.cpp:122` |
 | `BRILLIANCE_FETCH_STATE` | private progress JSON for the Desktop download that set it | unset | path in the run directory | Desktop | `win/libexec/hfget.ps1:106` |
-| `BRILLIANCE_FETCH_GATE` | private signal file used to decide whether a Desktop download is cancelled or may start Radiance | unset | path in the run directory | Desktop | `win/serve.ps1:1962` |
+| `BRILLIANCE_FETCH_GATE` | private signal file used to decide whether a Desktop download is cancelled or may start Radiance | unset | path in the run directory | Desktop | `win/serve.ps1:2024` |
 | `XDG_CACHE_HOME` | the cache root used when `BRILLIANCE_HF_CACHE` is unset (`<it>\radiance\hf`) | unset | folder | user | `core/hf_model.cpp:123` |
-| `LOCALAPPDATA` | Windows' per-user data folder; the last fallback for the model store (`%LOCALAPPDATA%\radiance\hf`), and where the launch notice caches its check (`%LOCALAPPDATA%\Brilliance\update-check.json`) | set by Windows | folder | system | `win/serve.ps1:1217` |
+| `LOCALAPPDATA` | Windows' per-user data folder; the last fallback for the model store (`%LOCALAPPDATA%\radiance\hf`), and where the launch notice caches its check (`%LOCALAPPDATA%\Brilliance\update-check.json`) | set by Windows | folder | system | `win/serve.ps1:1279` |
 | `HOME` | the cache root's last fallback on Linux (`~/.cache/radiance/hf`); not reached on Windows | set by the OS | folder | system | `core/hf_model.cpp:129` |
 | `HF_TOKEN` | a Hugging Face token for a gated or private repo. **Safety:** a secret: `hfget.ps1` hands it to curl on stdin, never on a command line; `serve.ps1 -Env` refuses names that look like secrets. | unset (public repos only) | token | user | `win/libexec/hfget.ps1:183` |
 | `HF_ENDPOINT` | the hub to fetch from, for a mirror | `https://huggingface.co` | URL | operator | `win/libexec/hfget.ps1:180` |
@@ -733,7 +736,7 @@ Each one is read once at startup. Put one in a profile with a `# brilliance-env:
 | `BRILLIANCE_PRIORITY` | the server process's Windows priority class. Never realtime. | above (Above Normal) | `high` \| `above` \| `normal`; anything else is `above` with a warning | operator | `win/os/os_win32.cpp:1651` |
 | `BRILLIANCE_CPUS` | the logical processors the process runs on: `l3:N` (the Nth L3 domain), `vcache` (the domain with the largest L3), or a list such as `0-7,16-23` | unset (every processor) | `l3:N` \| `vcache` \| a CPU list | operator | `win/os/os_win32.cpp:1587` |
 | `BRILLIANCE_H264_ENCODER` | the H.264 encoders video generation may use, in order. Only AMD's and Microsoft's are allowed. | `h264_amf,h264_mf` | comma-separated subset of `h264_amf`, `h264_mf` | operator | `core/mm/mp4.cpp:42` |
-| `BRILLIANCE_SERVE_HIP_TIMEOUT_S` | read by `serve.ps1` itself, in the shell that runs it (not a profile's `# brilliance-env:` or `-Env`): the seconds its card probe (the HIP runtime asked for each card's PCI bus) may take. Past it the start stops with an error naming the probe's process, which is left running, never ended by force; a busy graphics driver (a game holding a card) can stall the probe. | 60 | 1-3600 | operator | `win/serve.ps1:920` |
+| `BRILLIANCE_SERVE_HIP_TIMEOUT_S` | read by `serve.ps1` itself, in the shell that runs it (not a profile's `# brilliance-env:` or `-Env`): the seconds its card probe (the HIP runtime asked for each card's PCI bus) may take. Past it the start stops with an error naming the probe's process, which is left running, never ended by force; a busy graphics driver (a game holding a card) can stall the probe. | 60 | 1-3600 | operator | `win/serve.ps1:972` |
 | `BRILLIANCE_NO_UPDATE_CHECK` | read by `serve.ps1` in the shell that runs it: `1` turns off the launch notice and its once-a-day check of GitHub's release list, over `settings.json`'s `update_check`. The check never downloads anything and is silent offline; `serve.ps1 -Update` is unaffected | unset (the check is on) | `1` | user | `win/libexec/update.ps1:246` |
 | `BRILLIANCE_PIN_LIMIT_GIB` | lowers the per-card limit on pinned host memory, in GiB. The limit is computed from the Windows shared-memory budget (budget / cards - 2 GiB); a value above it is capped with a warning, an invalid one ignored. **Safety:** never raise it, or test where the limit is, without the explicit approval of the machine's owner; pinned memory past the budget pages and can hang the machine. | the computed limit | whole GiB above 0 | operator | `win/device/hipnative.cpp:473` |
 | `BRILLIANCE_PINNED_COHERENT` | `0` allocates every pinned host allocation non-coherent instead of coherent, process-wide, including words the host polls while kernels run; a diagnostic switch (the mailbox's own choice is `BRILLIANCE_MAILBOX_MEM`; the expert pools' is `host-pool-noncoherent`) | on (coherent) | the `env_on` rule | developer | `win/device/hipnative.cpp:585` |
@@ -772,7 +775,7 @@ For the host-memory collectives of tensor-parallel runs (SUPPORT known issue 1).
 | `BRILLIANCE_AR4_LEAN` | `1` runs the four-card host one-shot all-reduce without the re-send's acknowledgement: a damaged push is recovered from the redundant copies every push writes, and the collective still stops (status 70) when all copies are bad. Measured no faster on Mistral Medium 3.5 | off | 1, on | developer | `libr4d/r4d_ar_entry.hip:4244` |
 | `BRILLIANCE_AR4_LEAN_SPIN` | with the lean four-card kernels (`BRILLIANCE_AR4_LEAN` or mistral3's junction): `1` polls the handshake without the short sleep. Measured no faster | off | 1, on | developer | `libr4d/r4d_ar_wide_host.hip:561` |
 | `BRILLIANCE_FILE_WHOLE_ROWS` | rows an expert at which a prefill pass reads a routed layer's file-tier experts whole and ahead, instead of exactly after the router's counts; applies only when every file-tier expert is held in the RAM store (`expert-ram-mib`) and placement is fixed. An A/B knob: output is the same either way. 8 (from 410 rows on ERNIE-5.5) measured 13% slower prefill at four cards than the default (ernie-fixab-034) | 64 | 1-1024; anything else is 64 with a warning | developer | `core/place/stager.cpp:425` |
-| `BRILLIANCE_STAGE_MIN_TOKENS` | arms the expert stager for prompt steps of N tokens and up, so pooled experts are copied onto the card instead of read across the link (a TP2 hang workaround, SUPPORT known issue 1) | unset (nothing changes) | 1 up to the arming size | developer | `core/engine_bringup.cpp:4670` |
+| `BRILLIANCE_STAGE_MIN_TOKENS` | arms the expert stager for prompt steps of N tokens and up, so pooled experts are copied onto the card instead of read across the link (a TP2 hang workaround, SUPPORT known issue 1) | unset (nothing changes) | 1 up to the arming size | developer | `core/engine_bringup.cpp:4686` |
 | `BRILLIANCE_PPC_SEAM` | `1` runs a multi-card model through the process-per-card seam (PPC-1 stage ppc2) in one process: rank 0 stages each step and its sampler once, and each follower applies the step's commands (`core/ppc/wire.h`) on its own thread. Output is the threaded engine's. Refused at startup, by name, with one card, prompt lookup alone (`--spec-ngram`), `--draft-coupling`, a tree drafter, `prefix-cache-mib` above 0, LoRA, control vectors, `--expert-stats`, the heat engine, KV streaming, `tp-wire: wht6`, `p2p: on`, an n-gram table in RAM or VRAM, uneven worlds, and generator, embedding, KL, calibration and diagnose modes | unset (off) | `1` \| `0` | developer | `core/engine.cpp:5431` |
 | `BRILLIANCE_PUSH_PACE` | submits around the two-rank host push on steps under 1,024 tokens: N device launches after it each submitted on their own; a trailing `g` (`64g`) treats the gather push the same (a TP2 hang stopgap under test) | unset (off) | 1-4096, optional `g` | developer | `core/runtime/issue.cpp:326` |
 | `BRILLIANCE_PUSH_SHADOW` | with the stall diagnostics on: a shadow of every pushed word (`full`) or a 32-bit hash per word (`hash`) | off | `full` \| `hash` | developer | `libr4d/r4d_ar_entry.hip:96` |
@@ -793,7 +796,7 @@ For the host-memory collectives of tensor-parallel runs (SUPPORT known issue 1).
 |---|---|---|---|---|---|
 | `BRILLIANCE_NGRAM_WARM_IO` | how `ngram-warm` reads the table, for a measurement: `io=pread\|handle\|prefetch,readers=N,piece=SIZE` (any subset) | the built-in reader | readers 1-64; piece 1 MiB-1 GiB (K, M, G suffixes); a bad value is warned and ignored | developer | `core/engine_load.cpp:2326` |
 | `BRILLIANCE_NGRAM_PREFETCH` | `off` turns off the Windows prefetch of the disk-tier n-gram table's rows (each gather's rows read in together with `PrefetchVirtualMemory`, the next chunks' by a read-ahead thread; DeepSeek's Engram lookups likewise): the gather as before, a page fault per cold row. For a measurement | on | `off`, `0`, `no`, `false` turn it off | developer | `libavx/avx_ngram.cpp:1354` |
-| `BRILLIANCE_DEBUG_WEIGHTS_MIB` | lowers every rank's VRAM weights pool to N MiB, so experts spill to the host pool and file tier (a test knob, warned) | unset | MiB above 0 | developer | `core/engine_bringup.cpp:3798` |
+| `BRILLIANCE_DEBUG_WEIGHTS_MIB` | lowers every rank's VRAM weights pool to N MiB, so experts spill to the host pool and file tier (a test knob, warned) | unset | MiB above 0 | developer | `core/engine_bringup.cpp:3814` |
 | `RADIANCE_DEBUG_SKIP_OPS` | a timing ablation: ops with these names are skipped on decode-height steps. **The output is wrong while it is set**; for measuring only | unset | op names separated by `,` `+` or `;` | developer | `core/runtime/issue.cpp:347` |
 | `RADIANCE_DEBUG_LOAD_EVERY_MIB` | a load progress note every N MiB read | 8192 (8 GiB) | MiB above 0 | developer | `core/engine_load.cpp:1340` |
 | `RADIANCE_TRACE_ALLOC` | logs every device allocation of at least N bytes | unset (off) | bytes, 0 and up | developer | `core/device/dispatch.cpp:228` |
@@ -829,8 +832,8 @@ radiance sets the first five before the runtime starts, only where they are unse
 
 | Variable | Meaning | Default | Values | Who | Read at |
 |---|---|---|---|---|---|
-| `RADIANCE_HOME` | the plugin home (kernels, architectures, quantizers) when `radiance-home:` is not set | the home beside the executable: `share\radiance` in a package, `radiance_home` in a build tree | folder | developer | `core/config.cpp:2023` |
-| `RADIANCE_KERNELS` | the kernel libraries to load when `kernels:` is not set, first wins | every library found | names separated by `,` or `:` | developer | `core/config.cpp:2036` |
+| `RADIANCE_HOME` | the plugin home (kernels, architectures, quantizers) when `radiance-home:` is not set | the home beside the executable: `share\radiance` in a package, `radiance_home` in a build tree | folder | developer | `core/config.cpp:2025` |
+| `RADIANCE_KERNELS` | the kernel libraries to load when `kernels:` is not set, first wins | every library found | names separated by `,` or `:` | developer | `core/config.cpp:2038` |
 | `RADIANCE_LOG` | the starting log level; the YAML's `server.log` takes over once the file is read | info | `error` \| `warn` \| `info` \| `debug` \| `trace` | operator | `core/util/rad_util.cpp:32` |
 | `RADIANCE_LOG_STEPS` | one log line per step: its phase and each sequence's slot, query length and context | off | set (any value) | developer | `core/engine.cpp:2826` |
 | `RADIANCE_PROFILE_EVERY` | with `profile-ops`: profile one step in N | 32 | whole number above 0 | developer | `core/engine.cpp:3122` |
@@ -841,7 +844,7 @@ radiance sets the first five before the runtime starts, only where they are unse
 | `RADIANCE_HOST_VRAM_MIB` | the host backend's fake per-device VRAM | half of RAM, split over the fake devices | MiB | developer | `core/device/host.cpp:348` |
 | `RADIANCE_PINNED_NUMA_NODE` | `memory.pinned-numa-node` for a tool that reads no YAML. **Windows:** no effect (Linux AQL backend only). | unset | node number | developer | `core/device/aql.cpp:5071` |
 | `RADIANCE_DF2_LAWLESS` | a block drafter (DFlash2) with `draft-depth: adaptive`: a greedy row verifies this many drafts instead of the whole block, and a row whose draft law ends mid-block keeps what the depth rule kept and at least this many. Exact (greedy text is the target's argmax whatever the count). From upstream #898 (vick2djax), opt-in; ignored with a warning on other drafters. Measured (Qwen4-35B-A3B + DFlash2, one card, greedy, n = 4): -9.5% at one stream, +8-12% at four to eight | unset (the whole block) | 1 to 15 | developer | `core/engine_draft.cpp:223` |
-| `RADIANCE_CPU_TAIL` | `1` computes the routed-expert tail of a layer on the host CPU beside the card (`docs\CPU-TAIL.md`). Needs AVX-512 F, BW and VNNI; ignored under `--deterministic`. New in Radiance 2.6, experimental. **Windows:** builds and is wired (WaitOnAddress for the futex, `SetThreadAffinityMask` for the pin) but has not been measured here. | off | `1` | developer | `core/engine_bringup.cpp:4793` |
+| `RADIANCE_CPU_TAIL` | `1` computes the routed-expert tail of a layer on the host CPU beside the card (`docs\CPU-TAIL.md`). Needs AVX-512 F, BW and VNNI; ignored under `--deterministic`. New in Radiance 2.6, experimental. **Windows:** builds and is wired (WaitOnAddress for the futex, `SetThreadAffinityMask` for the pin) but has not been measured here. | off | `1` | developer | `core/engine_bringup.cpp:4809` |
 | `RADIANCE_CPU_TAIL_THREADS` | with the CPU tail: workers a rank | 7 | 1 to 32 | developer | `core/runtime/cputail.cpp:719` |
 | `RADIANCE_CPU_TAIL_CPU0` | with the CPU tail: the first logical CPU to pin a worker to; rank r takes `CPU0 + r * threads` on | the top cores of CCD `rank` | CPU number (0 to 63 on Windows) | developer | `core/runtime/cputail.cpp:436` |
 | `RADIANCE_CPU_TAIL_CORES` | Select efficiency or performance cores using Linux sysfs topology. Linux only. | `e` | `e` or `p` | developer | `core/runtime/cputail.cpp:363` |
@@ -853,6 +856,64 @@ radiance sets the first five before the runtime starts, only where they are unse
 | `RADIANCE_CPU_TAIL_MAX_TIMEOUTS` | with the CPU tail: watchdog events before the tail switches itself off | 3 | whole number above 0 | developer | `core/runtime/cputail.cpp:726` |
 | `RADIANCE_CPU_TAIL_TEST_STALL` | with the CPU tail: stalls rank 0's workers 2.5 s once at this layer, to prove the watchdog path (tests only) | off | layer number | developer | `core/runtime/cputail.cpp:723` |
 | `RADIANCE_CPU_TAIL_TEST_STALL_AFTER` | with `RADIANCE_CPU_TAIL_TEST_STALL`: the jobs before the stall | 20000 | whole number | developer | `core/runtime/cputail.cpp:724` |
+
+### Radiance Looper (the `share\radiance-looper` plugin home only)
+
+<!-- settings: env -->
+
+| Variable | Meaning | Default | Values | Who | Read at |
+|---|---|---|---|---|---|
+| `RADIANCE_LOOP_ADAPTER` | the Looper build only (`share\radiance-looper`, `docs/LOOP.md` in the source): a Flash-Next looped adapter for a model whose YAML sets no `looper-mode`. `off` or `none` keeps the stock program | unset | `.safetensors` file \| `off` | developer | `arch/qwen4exp_fp8/loop/looper_glue.inc.h:36` |
+| `RADIANCE_HC_CASCADE_ADAPTER` | the Looper build only: an HC-Cascade adapter for a model whose YAML sets no `looper-mode` (`docs/HC-CASCADE.md` in the source). `off` or `none` keeps the stock program | unset | `.safetensors` file \| `off` | developer | `arch/qwen4exp_fp8/loop/looper_glue.inc.h:37` |
+| `RADIANCE_LOOP_PASSES` | with `RADIANCE_LOOP_ADAPTER`: passes through the looped block (`looper-passes` in YAML). 1 is the stock graph | 2 | 1 to 8 | developer | `arch/qwen4exp_fp8/loop/looper_glue.inc.h:44` |
+| `RADIANCE_LOOP_ONEPASS` | with one pass: load the adapter anyway and run its LoRAs on the single pass (one-pass adapters), instead of the stock graph | 0 | `1` | developer | `arch/qwen4exp_fp8/loop/loop_qwen4exp.inc.h:114` |
+| `RADIANCE_LOOP_BLOCK_PASSES` | a pass count for each of the adapter's looped blocks, instead of one for all | unset | comma-separated, 1 to 8 each | developer | `arch/qwen4exp_fp8/loop/loop_qwen4exp.inc.h:82` |
+| `RADIANCE_LOOP_V4` | forces the v4 adapter math on or off, whatever the sidecar says (testing both on one file) | the sidecar's `delta_rms_match` | `0` \| `1` | developer | `arch/qwen4exp_fp8/loop/loop_adapter.cpp:209` |
+| `RADIANCE_LOOP_TMAX` | overrides the adapter's slot cap (`t_max`) | the adapter's | whole number | developer | `arch/qwen4exp_fp8/loop/loop_adapter.cpp:501` |
+| `RADIANCE_LOOP_FUSED_ROWS` | steps of at most this many rows use the loop's one-launch fused forms; `0` turns them off | 64 | 0 up to the batch | developer | `arch/qwen4exp_fp8/loop/loop_qwen4exp.inc.h:237` |
+| `RADIANCE_LOOP_CVEC` | `pass0` applies control vectors on the first pass only | every pass | `pass0` | developer | `arch/qwen4exp_fp8/loop/loop_qwen4exp.inc.h:240` |
+| `RADIANCE_LOOP_TAPS` | `pass0` reads activation taps from the first pass instead of the last | the last pass | `pass0` | developer | `arch/qwen4exp_fp8/loop/loop_qwen4exp.inc.h:242` |
+| `RADIANCE_LOOP_PREFILL` | how prompt prefill runs the loop: `off`/`0` one row at a time, `sites` or `mixer` one wide form only | both wide forms | `off` \| `sites` \| `mixer` | developer | `arch/qwen4exp_fp8/loop/loop_qwen4exp.inc.h:244` |
+| `RADIANCE_LOOP_ABLATE` | leaves parts of the loop out (`lora`, `fuse`, `mix`, `route`); the output is wrong. Timing runs only | unset | names, any separator | developer | `arch/qwen4exp_fp8/loop/loop_qwen4exp.inc.h:60` |
+| `RADIANCE_LOOP_DUMP` | writes the loop's intermediate tensors for the first steps to this folder | unset (off) | folder | developer | `arch/qwen4exp_fp8/loop/loop_qwen4exp.inc.h:1090` |
+| `RADIANCE_LOOP_DUMP_STEPS` | with `RADIANCE_LOOP_DUMP`: the steps written | 4 | whole number | developer | `arch/qwen4exp_fp8/loop/loop_qwen4exp.inc.h:1136` |
+
+### ERNIE-5.5 switches (from RadianceErnie55)
+
+Read once at startup. Brilliance ports them from Code000-211's RadianceErnie55 fork with its defaults, except
+`RADIANCE_MLA_PROJECT_WMMA`, Brilliance's own opt-in. Two of the fork's switches have no effect here:
+`RADIANCE_ERNIE_XP` (next-layer expert prefetch, not ported) and `RADIANCE_ERNIE_AR2_MHC_POST` (the two-rank
+push-first all-reduce, not ported).
+
+<!-- settings: env -->
+
+| Variable | Meaning | Default | Values | Who | Read at |
+|---|---|---|---|---|---|
+| `RADIANCE_ERNIE_PIPE` | ERNIE-5.5: the two-piece pipelined prefill (each prompt step of 128 tokens or more split in two, one piece's all_reduce on lane 1 beside the other's compute, through the same exact collectives). Off unless set (Brilliance: RadianceErnie55 turns it on at two and four cards; on the test machine its greedy output left the unpiped path's at a 9,240-token prompt, so it stays an opt-in) | off | `0` \| `1` | operator | `arch/ernie55/ernie55.cpp:63` |
+| `RADIANCE_ERNIE_PIPE_MIN` | ERNIE-5.5 pipe: the fewest rows either piece may have | 1024 | rows | developer | `arch/ernie55/ernie55.cpp:67` |
+| `RADIANCE_ERNIE_PIPE_ROWS` | ERNIE-5.5 pipe: the first piece's rows (rounded up to 64) | half the step | rows | developer | `arch/ernie55/ernie55.cpp:72` |
+| `RADIANCE_ERNIE_PIPE_LANE` | ERNIE-5.5 pipe: `0` issues both pieces on lane 0 | on | `0` \| `1` | developer | `arch/ernie55/ernie55.cpp:83` |
+| `RADIANCE_ERNIE_PIPE_MIN_TOK` | ERNIE-5.5 pipe: the shortest prompt step that is pipelined | 128 | 128-65536 | developer | `arch/ernie55/ernie55.cpp:1432` |
+| `RADIANCE_ERNIE_DEEP_PIPE` | ERNIE-5.5 pipe: carry the two pieces through every layer's attention-to-FFN hand-off; `0` joins them at each layer | on | `0` \| `1` | developer | `arch/ernie55/ernie55.cpp:1510` |
+| `RADIANCE_ERNIE_MOE_HALF_PASS` | ERNIE-5.5 pipe: size the MoE pass for half the step's rows | off | `0` \| `1` | developer | `arch/ernie55/ernie55.cpp:1228` |
+| `RADIANCE_ERNIE_SPLIT_PROJ` | ERNIE-5.5: split the attention down-projections by rows beside the other piece (always on with an experts-only rank) | off | `0` \| `1` | developer | `arch/ernie55/ernie55.cpp:1359` |
+| `RADIANCE_ERNIE_PERSIST_SHRINK` | ERNIE-5.5: keep the final hidden state and the drafter's taps in the transient arena, which shrinks with the step; `0` keeps them persistent | on | `0` \| `1` | developer | `arch/ernie55/ernie55.cpp:254` |
+| `RADIANCE_ERNIE_ARENA_PACK` | ERNIE-5.5: pack the layer wires into the shared arena; `0` gives each its own buffer | on | `0` \| `1` | developer | `arch/ernie55/ernie55.cpp:275` |
+| `RADIANCE_ERNIE_FFN_SKIP_BF16` | ERNIE-5.5: leave out the FFN input's bf16 copy where only its quantized form is read; `0` keeps it | on | `0` \| `1` | developer | `arch/ernie55/ernie55.cpp:281` |
+| `RADIANCE_ERNIE_INPLACE_Q` | ERNIE-5.5: the HCA query's norm and rope in place (`hca_q_norm_rope`); `0` keeps a separate raw query | on | `0` \| `1` | developer | `arch/ernie55/rad_block_ernie_hca.h:248` |
+| `RADIANCE_ERNIE_MULTI_GEMM` | ERNIE-5.5: fuse the DSA and HCA down-projections into one group-256 multi-GEMM launch for decode; `0` launches them apart (the same sums) | on | `0` \| `1` | developer | `arch/ernie55/rad_block_ernie_dsa.h:429` |
+| `RADIANCE_ERNIE_MULTI_MAX_M` | ERNIE-5.5: the most rows the multi-GEMM serves | 32 | 1-64 | developer | `arch/ernie55/rad_block_ernie_dsa.h:115` |
+| `RADIANCE_ERNIE_ROUTER_SCATTER_MAX` | ERNIE-5.5: the most rows the fused router + scatter serves (bit-identical to the two launches) | 1 | 0-64 | developer | `arch/ernie55/rad_block_ernie_moe.h:925` |
+| `RADIANCE_ERNIE_DSA_ONLY_I8` | ERNIE-5.5, opt-in (RadianceErnie55 PR #10): with `kv-cache-dtype: i8`, keep the HCA window and the DSpark drafter's window in bf16 and only the DSA latent cache at int8 | off | `0` \| `1` | operator | `arch/ernie55/rad_block_ernie_dspark.h:353` |
+| `RADIANCE_ERNIE_PART_BF16` | ERNIE-5.5, opt-in (RadianceErnie55 PR #11): exchange the attention partials in bf16 on the exact wire (they are bf16 on a lossy wire anyway). Changes the bits | off | `0` \| `1` | operator | `arch/ernie55/rad_block_ernie_dsa.h:177` |
+| `RADIANCE_ERNIE_DSPARK_QTEMP` | ERNIE-5.5: the DSpark drafter's proposal temperature; a start with a value that is not a positive number is refused | the drafter's own | positive number | developer | `arch/ernie55/ernie55.cpp:816` |
+| `RADIANCE_DSPARK_WALK_FORM` | ERNIE-5.5's DSpark walk: `0` the plain form, else the staged form (the same bits) | 1 | `0` \| `1` | developer | `arch/ernie55/rad_block_ernie_dspark.h:648` |
+| `RADIANCE_DSA_SCORE_MIB` | ERNIE-5.5: the DSA score plane's size cap | 64 | 16-512 (MiB) | developer | `arch/ernie55/rad_block_ernie_dsa.h:143` |
+| `RADIANCE_MHC_STRIP` | ERNIE-5.5 pipe: the row strip that keeps each mHC post/pre pair in the Infinity Cache; below 64 turns strips off | 1024 | rows | developer | `arch/ernie55/ernie55.cpp:1516` |
+| `RADIANCE_HCA_SPLITK_WMMA` | libr4d_ernie55: the HCA attention's multi-row WMMA split-K for 8-64 rows; `0` uses the per-row form | on | `0` \| `1` | developer | `plugin/ernie55/libr4d/r4d_hca.hip:2145` |
+| `RADIANCE_HCA_SPLITK_MIN_M` | libr4d_ernie55: the fewest rows that take the HCA WMMA split-K | 8 | 4-64 | developer | `plugin/ernie55/libr4d/r4d_hca.hip:2149` |
+| `RADIANCE_HCA_SPLITS_NUM` | libr4d_ernie55: the HCA decode's split budget across heads | 512 | 64-2048 | developer | `plugin/ernie55/libr4d/r4d_hca.hip:462` |
+| `RADIANCE_MLA_PROJECT_WMMA` | libr4d_ernie55, opt-in (Brilliance): RadianceErnie55's WMMA prefill form of `mla_project` (16 rows and up). It sums in another order than the row kernels, so it changes bits and is not batch-invariant; off, ERNIE's DSA keeps the row kernels. Other models use libr4d's `mla_project`, which has no WMMA form | off | `0` \| `1` | developer | `plugin/ernie55/libr4d/r4d_mla.hip:263` |
 
 ### Calibration (for converting models)
 
@@ -878,14 +939,15 @@ Each slows the engine or writes large files. Never on a server people use.
 |---|---|---|---|---|---|
 | `RADIANCE_DEBUG_CKPT_HASH` | `1` hashes each rank's checkpoint snapshots, to compare builds; drains the streams | off | `1` | developer | `core/engine.cpp:3734` |
 | `RADIANCE_DEBUG_CONC_LOG` | writes the adaptive draft depth's online log to this file | unset | file | developer | `core/engine_draft.cpp:271` |
-| `RADIANCE_DEBUG_DRAFT` | counts why draft rounds were or were not scheduled | off | not `0` | developer | `core/sched/scheduler.cpp:5878` |
+| `RADIANCE_DEBUG_DRAFT` | counts why draft rounds were or were not scheduled | off | not `0` | developer | `core/sched/scheduler.cpp:5885` |
 | `RADIANCE_DEBUG_ISSUE` | times weight-table refreshes in the issue path | off | set | developer | `core/runtime/issue.cpp:342` |
 | `RADIANCE_DEBUG_JINJA` | traces every statement of every chat-template render (very verbose) | off | not `0` | developer | `core/text/chat.cpp:63` |
 | `RADIANCE_DEBUG_MM_DUMP` | writes each image's patches and encoder rows as raw bf16 into this folder | unset | folder | developer | `core/engine_mm.cpp:37` |
 | `RADIANCE_DEBUG_MM_BUFFERS` | with `RADIANCE_DEBUG_MM_DUMP`: also these named encoder buffers | unset | comma-separated names | developer | `core/engine_mm.cpp:59` |
 | `RADIANCE_DEBUG_NEMOTRONH_DUMP` | writes Nemotron-H's per-layer hidden states into this folder | unset | folder | developer | `arch/nemotronh/nemotronh.cpp:1136` |
 | `RADIANCE_LING_DUMP` | writes the Ling (bailing hybrid) model's per-layer states into this folder | unset | folder | developer | `arch/bailing_hybrid/bailing_hybrid.cpp:1277` |
-| `BRILLIANCE_COMPOSER_TEST_CHROME` | headless Chromium executable for the Windows Dashboard browser tests (Composer, click races) | unset | path | developer | `win/tests/goose_composer_test.py:322` |
+| `BRILLIANCE_COMPOSER_TEST_CHROME` | headless Chromium executable for the Windows Dashboard browser tests (Composer, click races, Discover) | unset | path | developer | `win/tests/goose_composer_test.py:322` |
+| `BRILLIANCE_DISCOVER_LIVE` | `1` runs the opt-in live check of the Dashboard's Discover lists against the real Hugging Face Hub (anonymous, downloads nothing) | unset | `1` | developer | `win/tests/discover_live_smoke.py:24` |
 | `BRILLIANCE_RECIPES_RUN_BROWSER` | headless Chromium executable for the Windows Recipes browser test | unset | path | developer | `win/tests/goose_recipe_runs_test.py:235` |
 | `BRILLIANCE_SANDBOX_RELAY_TOKEN` | credential supplied locally to the Sandbox test fixture for its test relay | unset | text | developer | `win/tests/goose_conversation_acp_fixture.py:55` |
 | `RADIANCE_DEBUG_QSA` | prints the first few sparse-attention selections; synchronises the stream | off | set | developer | `arch/qwen4exp_fp8/rad_qsa.h:557` |
@@ -894,7 +956,7 @@ Each slows the engine or writes large files. Never on a server people use.
 | `RADIANCE_DEBUG_ROUTING` | dumps MoE routing for this layer on the first steps | unset | layer number | developer | `core/runtime/ctx.cpp:773` |
 | `RADIANCE_DEBUG_STAGE` | running means of a draft pass's host time | off | set | developer | `core/engine_draft.cpp:818` |
 | `RADIANCE_DEBUG_TIER_VERIFY` | verifies the tier executor's replicated copies (a debugging check) | off | set | developer | `core/runtime/tierexec.cpp:100` |
-| `RADIANCE_DFLASH_TRACE` | logs each DFlash drafter pass's kind, positions and token ids | off | set | developer | `core/sched/batch.cpp:1314` |
+| `RADIANCE_DFLASH_TRACE` | logs each DFlash drafter pass's kind, positions and token ids | off | set | developer | `core/sched/batch.cpp:1399` |
 | `RADIANCE_DUMP_BUF` | at trace log level: these named buffers after each step | unset | comma-separated names | developer | `core/engine_probe.cpp:172` |
 | `RADIANCE_DUMP_BYTES` | bytes of a row the dump reads back | 8192 | whole number | developer | `core/engine_probe.cpp:44` |
 | `RADIANCE_DUMP_DIR` | also writes each dumped buffer to this folder | unset | folder | developer | `core/engine_probe.cpp:78` |
@@ -912,7 +974,7 @@ Each slows the engine or writes large files. Never on a server people use.
 | `RADIANCE_OP_REPEAT_MAX` | the most repeat checks | 1000000 | whole number | developer | `core/runtime/oracle.cpp:185` |
 | `RADIANCE_OP_REPEAT_MAXBYTES` | the largest operand the repeat check copies | 8 MiB | bytes | developer | `core/runtime/oracle.cpp:186` |
 | `RADIANCE_KV_STAGE_TRACE` | one line per pass that staged KV from host memory | off | set | developer | `core/kvstream/stage.cpp:94` |
-| `RADIANCE_MLA_CONFLICT_STATS` | collects the MLA attention kernels' conflict statistics | off | not `0` | developer | `libr4d/r4d_mla.hip:1703` |
+| `RADIANCE_MLA_CONFLICT_STATS` | collects the MLA attention kernels' conflict statistics | off | not `0` | developer | `plugin/ernie55/libr4d/r4d_mla.hip:1877` |
 | `RADIANCE_GDN_ANCHOR` | `1`: anchor state in the gated delta net's recurrent update, for the raw C entry vLLM calls; radiance itself declares the form as an op parameter, so it has no effect on radiance | off | `1` | developer | `libr4d/r4d_gdn_recurrent_update_k128_v128_bf16_fp32state.hip:1139` |
 | `RAD_E2E_STOP_RANK_GATE` | a test: with the stop journal on, the last rank waits after its first step release until this file exists (15 s at most), so a stop can begin between a release and that rank's wake-up. Read only in a host build with tests (`RAD_ENABLE_RANK_STOP_TEST_HOOK`), never a shipped one | unset | file | developer | `core/engine.cpp:1685` |
 | `RADIANCE_AQL_STAMP` | times every dispatch of one pass in N on card 0. No effect in the Windows build: the AQL backend that reads it is Linux's. | 0 (off) | whole number | developer | `core/device/aql.cpp:2879` |
@@ -930,7 +992,7 @@ Each slows the engine or writes large files. Never on a server people use.
 | `RADIANCE_HEAT_MOVES` | expert heat: promotions a step may start | built in | whole number | developer | `core/engine_load.cpp:1868` |
 | `RADIANCE_ROUTE_TRACE` | writes every routed step's expert choices to this file, for rad-heat-replay (needs expert heat on) | unset | file | developer | `core/engine.cpp:6187` |
 | `RADIANCE_XS_PACE` | expert streaming: promotion copies started a routed layer; -1 spreads them over the pass | 0 with a drafter, -1 without | whole number | developer | `core/engine_load.cpp:1814` |
-| `RADIANCE_XS_EARLY_PUBLISH` | expert streaming: `0` publishes landed promotions behind the pass instead of before it | on | 0 \| 1 | developer | `core/engine_bringup.cpp:4787` |
+| `RADIANCE_XS_EARLY_PUBLISH` | expert streaming: `0` publishes landed promotions behind the pass instead of before it | on | 0 \| 1 | developer | `core/engine_bringup.cpp:4803` |
 | `RADIANCE_HY4_JUNCTION` | Hy4-flash: the iHC junction in one launch (rmsnorm_ihc_junction). **Off by default on Windows** (the unfused chain); `1` turns the plain row on there; `hy4-4card-dfly-u4` sets it, with the pipelined prefill. The fused all-reduce twin is not built on Windows | Windows: off (on in the Hy4 four-card profiles); Linux: on | 0 \| 1 | developer | `arch/hyv4flash/hyv4flash_common.h:669` |
 | `RADIANCE_HY4_JUNCTION_TP4` | Hy4-flash at four ranks: `1` fuses the all-reduce into the junction at every verify height, `0` never; unset, up to 8 rows. No effect on Windows (the twin is not built) | unset | 0 \| 1 | developer | `arch/hyv4flash/hyv4flash_common.h:702` |
 | `RADIANCE_HY4_PIPE` | Hy4-flash: the pipelined prefill (two row pieces, one junction on the second lane). On in `hy4-4card-dfly-u4` since 0.3.3 (about a third faster prefill from 16K tokens on four cards; greedy text can differ at near-ties); checked on four cards only, so leave it off on two | off (on in the Hy4 four-card profiles) | 0 \| 1 | developer | `arch/hyv4flash/hyv4flash.cpp:89` |
@@ -941,18 +1003,18 @@ Each slows the engine or writes large files. Never on a server people use.
 | `RADIANCE_HY4_PREFILL` | Hy4-flash: `absorbed` runs the prefill through the absorbed attention instead of the expanded keys and values | unset | absorbed | developer | `arch/hyv4flash/hyv4flash.cpp:1031` |
 | `RADIANCE_HY4_INDEXER` | Hy4-flash: the sparse indexer's numerics: HF's (exact, the default), or the FWHT with FP8 or int8 packed keys (an indexer head of 128); any other value refuses the model | exact | exact \| fp8 \| int8 | developer | `arch/hyv4flash/hyv4flash.cpp:1034` |
 | `RADIANCE_HY4_EXPERTS_WHOLE` | Hy4-flash: `1` serves KTQ / EXL3-V3 routed experts (keptn's EXL3 files) whole a rank instead of an even width shard of every expert | off (width-sharded) | 0 \| 1 | developer | `arch/hyv4flash/hyv4flash.cpp:1095` |
-| `RADIANCE_EXPERTS_WHOLE` | KTQ / EXL3-V3 routed experts: `1` serves them whole a rank (any architecture over the ktq bank; RADIANCE_HY4_EXPERTS_WHOLE for Hy4-flash alone) | off | 0 \| 1 | developer | `plugin/ktqi/ktq_arch/ktqi_moe_bank.h:37` |
-| `KTQI_MOE_MODE` | ktqi's routed-expert rows (plugin/ktqi, keptn42's radiance-ktq): the arithmetic form, by the pass's height unless set (benches, A/Bs) | auto | auto \| f16 \| dot \| i8 | developer | `plugin/ktqi/ktqi/moe.c:23` |
-| `EXL3I_MOE_MODE` | ktqi's legacy name for KTQI_MOE_MODE, read when that is unset | unset | as KTQI_MOE_MODE | developer | `plugin/ktqi/ktqi/moe.c:24` |
-| `KTQI_MOE_I8_WIDE` | ktqi's routed-expert rows: `0` keeps the int8 prefill form's tiles at the f16 form's unit (tests, benches) | on | 0 | developer | `plugin/ktqi/ktqi/moe.c:39` |
-| `KTQI_MOE_H_A8` | ktqi's routed-expert rows: `1` quantises gate_up's output to int8 in its epilogue under the int8 form, so down skips its own preparation | off | 1 | developer | `plugin/ktqi/ktqi/moe.c:47` |
-| `KTQI_MOE_KSN` | ktqi's routed-expert rows: the decode form's K split (benches); unset, a heuristic | unset | 0 \| 1 \| 2 \| 4 | developer | `plugin/ktqi/ktqi/moe.c:71` |
-| `KTQI_MOE_FORM` | ktqi's routed-expert rows: force the decode or prefill tile form whatever the pass's tokens (tests, benches) | unset (by the pass) | decode \| prefill | developer | `plugin/ktqi/ktqi/moe.c:86` |
-| `EXL3I_MOE_FORM` | ktqi's legacy name for KTQI_MOE_FORM, read when that is unset | unset | as KTQI_MOE_FORM | developer | `plugin/ktqi/ktqi/moe.c:87` |
-| `KTQ_FUSE_HC_JUNCTION` | Qwen4 KTQ (`qwen4_ktq`, keptn42's radiance-ktq): `0` turns off the fused HyperConn junction (the unfused chain; A/B tests) | on | 0 | developer | `plugin/ktqi/qwen4_ktq/qwen4_ktq.cpp:633` |
-| `KTQ_FUSE_QSA_WPT` | Qwen4 KTQ: `0` turns off the plugin's QSA key-tail fusion. This tree's stock QSA indexer declares the same fusion itself, so it serves whatever this says | on | 0 | developer | `plugin/ktqi/qwen4_ktq/rad_qsa_ktq.h:35` |
-| `KTQ_FUSE_DFLASH_CONV` | KTQ architectures' DFlash2 drafter: `0` turns off the fused conv-delta ops (the unfused chain; A/B tests) | on | 0 | developer | `plugin/ktqi/ktq_arch/rad_block_dflash2_ktq.h:1000` |
-| `KTQ_FUSE_MULTI_GEMM` | KTQ architectures: `0` turns off the multi-row rotated int8 GEMM (M up to 16; A/B tests) | on | 0 | developer | `plugin/ktqi/ktq_arch/ktq_fuse.h:46` |
+| `RADIANCE_EXPERTS_WHOLE` | KTQ / EXL3-V3 routed experts: `1` serves them whole a rank (any architecture over the ktq bank; RADIANCE_HY4_EXPERTS_WHOLE for Hy4-flash alone) | off | 0 \| 1 | developer | `plugin/ktq/common/ktq_arch/ktqi_moe_bank.h:37` |
+| `KTQI_MOE_MODE` | ktqi's routed-expert rows (plugin/ktq, keptn42's radiance-ktq): the arithmetic form, by the pass's height unless set (benches, A/Bs) | auto | auto \| f16 \| dot \| i8 | developer | `plugin/ktq/plugins/ktqi/moe.c:23` |
+| `EXL3I_MOE_MODE` | ktqi's legacy name for KTQI_MOE_MODE, read when that is unset | unset | as KTQI_MOE_MODE | developer | `plugin/ktq/plugins/ktqi/moe.c:24` |
+| `KTQI_MOE_I8_WIDE` | ktqi's routed-expert rows: `0` keeps the int8 prefill form's tiles at the f16 form's unit (tests, benches) | on | 0 | developer | `plugin/ktq/plugins/ktqi/moe.c:39` |
+| `KTQI_MOE_H_A8` | ktqi's routed-expert rows: `1` quantises gate_up's output to int8 in its epilogue under the int8 form, so down skips its own preparation | off | 1 | developer | `plugin/ktq/plugins/ktqi/moe.c:47` |
+| `KTQI_MOE_KSN` | ktqi's routed-expert rows: the decode form's K split (benches); unset, a heuristic | unset | 0 \| 1 \| 2 \| 4 | developer | `plugin/ktq/plugins/ktqi/moe.c:71` |
+| `KTQI_MOE_FORM` | ktqi's routed-expert rows: force the decode or prefill tile form whatever the pass's tokens (tests, benches) | unset (by the pass) | decode \| prefill | developer | `plugin/ktq/plugins/ktqi/moe.c:86` |
+| `EXL3I_MOE_FORM` | ktqi's legacy name for KTQI_MOE_FORM, read when that is unset | unset | as KTQI_MOE_FORM | developer | `plugin/ktq/plugins/ktqi/moe.c:87` |
+| `KTQ_FUSE_HC_JUNCTION` | Qwen4 KTQ (`qwen4_ktq`, keptn42's radiance-ktq): `0` turns off the fused HyperConn junction (the unfused chain; A/B tests) | on | 0 | developer | `plugin/ktq/plugins/qwen4_ktq/qwen4_ktq.cpp:633` |
+| `KTQ_FUSE_QSA_WPT` | Qwen4 KTQ: `0` turns off the plugin's QSA key-tail fusion. This tree's stock QSA indexer declares the same fusion itself, so it serves whatever this says | on | 0 | developer | `plugin/ktq/plugins/qwen4_ktq/rad_qsa_ktq.h:35` |
+| `KTQ_FUSE_DFLASH_CONV` | KTQ architectures' DFlash2 drafter: `0` turns off the fused conv-delta ops (the unfused chain; A/B tests) | on | 0 | developer | `plugin/ktq/common/ktq_arch/rad_block_dflash2_ktq.h:1000` |
+| `KTQ_FUSE_MULTI_GEMM` | KTQ architectures: `0` turns off the multi-row rotated int8 GEMM (M up to 16; A/B tests) | on | 0 | developer | `plugin/ktq/common/ktq_arch/ktq_fuse.h:46` |
 | `RADIANCE_HC_WRITE_READ` | Qwen4-35B-A3B: `0` keeps each hyper-connection write apart from the next connection's read; on, a decode step folds the write into the read (hc_write_read, upstream PR #844) | on | 0 \| 1 | developer | `arch/qwen4exp_fp8/qwen4exp_fp8.cpp:366` |
 | `RADIANCE_HY4_SHARE_CODES` | Hy4-flash: `0` quantises each linear's input itself instead of sharing a leader's codes | on | 0 \| 1 | developer | `arch/hyv4flash/hyv4flash_common.h:311` |
 | `RADIANCE_HY4_FUSED_QUANT` | Hy4-flash: `0` keeps the producers and their rotated int8 quantisers apart | on | 0 \| 1 | developer | `arch/hyv4flash/hyv4flash_common.h:319` |
@@ -1022,7 +1084,7 @@ Each slows the engine or writes large files. Never on a server people use.
 | `R4D_PERF_IQR_GAP_MS` | `r4d_selftest`: a pause between IQR launches, in ms | unset (back to back) | whole number | developer | `libr4d/r4d_selftest.cpp:9737` |
 | `R4D_PERF_MOE_ONLY` | `r4d_selftest`: only the MoE rows of this name | unset | row name | developer | `libr4d/r4d_selftest.cpp:20464` |
 | `R4D_PERF_MOE_MT` | `r4d_selftest`: the MoE down tile's M tiles a block | `2` | comma-separated 2, 4 | developer | `libr4d/r4d_selftest.cpp:20471` |
-| `R4D_PERF_MOE_ALIAS` | `r4d_selftest`: `1` every expert the first one's bytes, `0` each its own | unset | `0` \| `1` | developer | `libr4d/r4d_selftest.cpp:20558` |
+| `R4D_PERF_MOE_ALIAS` | `r4d_selftest`: `1` every expert the first one's bytes, `0` each its own | unset | `0` \| `1` | developer | `libr4d/r4d_selftest.cpp:20559` |
 | `R4D_USEL_KIND` | `r4d_selftest --perfusel`: `2` rows of unrelated sequences | unset | `2` | developer | `libr4d/r4d_selftest.cpp:5247` |
 | `R4D_USEL_SEL` | `r4d_selftest --perfusel`: a selection table file (with `R4D_USEL_SEQU`) | unset | file | developer | `libr4d/r4d_selftest.cpp:5223` |
 | `R4D_USEL_SEQU` | `r4d_selftest --perfusel`: the sequence file that goes with `R4D_USEL_SEL` | unset | file | developer | `libr4d/r4d_selftest.cpp:5224` |
@@ -1052,22 +1114,23 @@ Each slows the engine or writes large files. Never on a server people use.
 | `BRILLIANCE_FFMPEG_ROOT` | the FFmpeg build the configure links | the manifest's (`.toolchain\ffmpeg`) | folder | build | `win/cmake/RadWindows.cmake:190` |
 | `BRILLIANCE_LIBOMP_DIR` | the folder holding `lib\libomp.lib` and `bin\libomp.dll` | the manifest's | folder | build | `win/cmake/RadWindowsPlugin.cmake:78` |
 | `BRILLIANCE_VCVARS_DONE` | marks a shell where the pinned MSVC toolset's vcvars already ran | unset | the toolset version | build | `win/env.ps1:30` |
-| `HIP_PATH` | the HIP SDK; `env.ps1` sets it per shell, and `setup.ps1` warns about a machine-wide one | set by `env.ps1` | folder | build | `win/setup.ps1:194` |
+| `HIP_PATH` | the HIP SDK; `env.ps1` sets it per shell, and `setup.ps1` warns about a machine-wide one | set by `env.ps1` | folder | build | `win/setup.ps1:199` |
 | `VCToolsInstallDir` | the MSVC toolset (from vcvars) | set by vcvars | folder | build | `win/env.ps1:37` |
 | `VCToolsVersion` | the MSVC toolset version (from vcvars) | set by vcvars | version | build | `win/env.ps1:37` |
-| `VCToolsRedistDir` | where `package.ps1` takes the VC++ runtime DLLs (from vcvars) | set by vcvars | folder | build | `win/package.ps1:195` |
+| `VCToolsRedistDir` | where `package.ps1` takes the VC++ runtime DLLs (from vcvars) | set by vcvars | folder | build | `win/package.ps1:203` |
 | `VCINSTALLDIR` | Visual Studio's VC folder, where the plugin build looks for libomp (from vcvars) | set by vcvars | folder | build | `win/cmake/RadWindowsPlugin.cmake:80` |
 | `VSINSTALLDIR` | Visual Studio's folder (from vcvars) | set by vcvars | folder | build | `win/cmake/RadWindowsPlugin.cmake:80` |
 | `WindowsSDKVersion` | the Windows SDK version (from vcvars) | set by vcvars | version | build | `win/env.ps1:65` |
 | `ProgramW6432` | the 64-bit Program Files folder: the default install prefix (`Program Files\Brilliance`) | set by Windows | folder | system | `win/cmake/RadWindows.cmake:25` |
-| `ProgramFiles` | Program Files; `serve.ps1 -Install` notes a service run from outside it, and `build.ps1` finds tools there | set by Windows | folder | system | `win/serve.ps1:1771` |
+| `ProgramFiles` | Program Files; `serve.ps1 -Install` notes a service run from outside it, and `build.ps1` finds tools there | set by Windows | folder | system | `win/serve.ps1:1833` |
+| `SEE_MASK_NOZONECHECKS` | set to 1 by `serve.ps1`, `stop-server.ps1` and `-Setup` only around their shell start of `radiance.exe`, so a package unzipped from a downloaded ZIP raises no hidden "Open File - Security Warning" (issue #22); the caller's value is put back | unset | 1 | internal | `win/serve.ps1:999` |
 | `PATH` | the search path; `env.ps1` and `build.ps1` put the toolchain first, `serve.ps1` the HIP runtime | set by Windows | folders | system | `win/serve.ps1:735` |
-| `COMPUTERNAME` | recorded in the toolchain manifest by `setup.ps1` | set by Windows | name | system | `win/setup.ps1:379` |
-| `USERPROFILE` | the user's home folder; `validate-gfx1200.ps1` replaces it with `<home>` in its report | set by Windows | folder | system | `win/gfx1200/validate-gfx1200.ps1:117` |
-| `APPDATA` | the roaming data folder; `validate-gfx1200.ps1` replaces it with `<appdata>` in its report | set by Windows | folder | system | `win/gfx1200/validate-gfx1200.ps1:116` |
-| `OneDrive` | the OneDrive folder, when set; `validate-gfx1200.ps1` replaces it with `<onedrive>` in its report | set by Windows | folder | system | `win/gfx1200/validate-gfx1200.ps1:117` |
-| `USERNAME` | the signed-in user; `validate-gfx1200.ps1` replaces it with `<user>` in its report | set by Windows | name | system | `win/gfx1200/validate-gfx1200.ps1:129` |
-| `USERDOMAIN` | the user's domain or computer; `validate-gfx1200.ps1` replaces it with `<domain>` in its report | set by Windows | name | system | `win/gfx1200/validate-gfx1200.ps1:131` |
+| `COMPUTERNAME` | recorded in the toolchain manifest by `setup.ps1` | set by Windows | name | system | `win/setup.ps1:384` |
+| `USERPROFILE` | the user's home folder; `validate-rdna4.ps1` replaces it with `<home>` in its report | set by Windows | folder | system | `win/rdna4/validate-rdna4.ps1:133` |
+| `APPDATA` | the roaming data folder; `validate-rdna4.ps1` replaces it with `<appdata>` in its report | set by Windows | folder | system | `win/rdna4/validate-rdna4.ps1:132` |
+| `OneDrive` | the OneDrive folder, when set; `validate-rdna4.ps1` replaces it with `<onedrive>` in its report | set by Windows | folder | system | `win/rdna4/validate-rdna4.ps1:133` |
+| `USERNAME` | the signed-in user; `validate-rdna4.ps1` replaces it with `<user>` in its report | set by Windows | name | system | `win/rdna4/validate-rdna4.ps1:149` |
+| `USERDOMAIN` | the user's domain or computer; `validate-rdna4.ps1` replaces it with `<domain>` in its report | set by Windows | name | system | `win/rdna4/validate-rdna4.ps1:151` |
 
 ### rad-export
 
@@ -1099,13 +1162,13 @@ Set by Windows or by the scripts themselves. Never set these.
 | `SystemRoot` | the Windows folder; the scripts run `System32` tools from it (sc.exe, icacls, curl, cmd) | set by Windows | folder | system | `win/serve.ps1:418` |
 | `ProgramData` | `serve.ps1 -Install` keeps a service's YAML, logs and key files under `%ProgramData%\Brilliance` | set by Windows | folder | system | `win/serve.ps1:421` |
 | `TEMP` | `reload-server.ps1` recognises an older `serve.ps1`'s temporary profile copy here | set by Windows | folder | system | `win/tools/reload-server.ps1:32` |
-| `BRILLIANCE_SERVE_TEST_DEVICES` | tests only: replaces `serve.ps1`'s card probe with a fixed table, so the tests touch no card | unset | `INDEX:BUS:INTEGRATED,...` \| `none` | developer | `win/serve.ps1:894` |
-| `BRILLIANCE_SERVE_TEST_INTERACTIVE` | tests only: `1` makes `serve.ps1`'s drafter check, `-Setup` and the first-run line ask even without a console, reading the answers from the redirected input (and `-Setup` never sets the account's variables) | unset | `1` | developer | `win/serve.ps1:1348` |
-| `BRILLIANCE_SERVE_TEST_NO_START` | tests only: `1` makes a start decide everything (the cards, the drafter answers, the variables), print it as `-WhatIf` does and start nothing | unset | `1` | developer | `win/serve.ps1:1648` |
+| `BRILLIANCE_SERVE_TEST_DEVICES` | tests only: replaces `serve.ps1`'s card probe with a fixed table, so the tests touch no card | unset | `INDEX:BUS:INTEGRATED,...` \| `none` | developer | `win/serve.ps1:946` |
+| `BRILLIANCE_SERVE_TEST_INTERACTIVE` | tests only: `1` makes `serve.ps1`'s drafter check, `-Setup` and the first-run line ask even without a console, reading the answers from the redirected input (and `-Setup` never sets the account's variables) | unset | `1` | developer | `win/serve.ps1:1410` |
+| `BRILLIANCE_SERVE_TEST_NO_START` | tests only: `1` makes a start decide everything (the cards, the drafter answers, the variables), print it as `-WhatIf` does and start nothing | unset | `1` | developer | `win/serve.ps1:1712` |
 | `BRILLIANCE_SUPPORT_ENDPOINT` | test and maintainer override for the private support service base URL. The reserved production URL is `https://brilliance.azhang.me/api/support/v1/`. | unset (private upload dormant in 0.4.2) | HTTPS base URL or HTTP loopback URL | developer | `win/tools/support-report.ps1:520` |
 | `BRILLIANCE_UPDATE_API` | tests only: the release list `serve.ps1 -Update` and the notice read in place of GitHub's API (a `file:` URI works) | unset (`api.github.com`) | URL | developer | `win/libexec/update.ps1:290` |
 | `BRILLIANCE_UPDATE_TEST_PROCS` | tests only: stands in for the running processes `-Update` checks (`none`, or `pid\|path;...`, `?` for a path that cannot be read) | unset | list | developer | `win/libexec/update.ps1:505` |
-| `BRILLIANCE_SERVE_TEST_HIP_PROBE` | tests only: a program `serve.ps1` runs in place of `radiance --list-cards` (its card probe), with the same arguments, so a test can stand in a probe that answers or stalls without loading the HIP runtime | unset | path | developer | `win/serve.ps1:914` |
+| `BRILLIANCE_SERVE_TEST_HIP_PROBE` | tests only: a program `serve.ps1` runs in place of `radiance --list-cards` (its card probe), with the same arguments, so a test can stand in a probe that answers or stalls without loading the HIP runtime | unset | path | developer | `win/serve.ps1:966` |
 
 ## Tools
 
@@ -1257,19 +1320,19 @@ Makes the shell a build shell (`win\env.ps1`), configures `build-win\<flavor>` a
 
 ### `win\package.ps1`: zip a built tree (source checkout)
 
-Builds the desktop host from the checkout and packages the engine built in the supplied tree. Refuses a tree whose binaries report another commit, a missing DLL, unpinned FFmpeg, or an audit error. The GPU tree must be built for exactly `gfx1201` and `gfx1200`, as the toolchain is set up (one package for both chips; `MANIFEST.json` lists them as `toolchain.gpu_targets`); a one-chip tree, or one whose targets differ from the toolchain's, is refused. The GPU package carries the RX 9060 validation kit: `docs\VALIDATE-GFX1200.md`, `tools\validate-gfx1200.ps1` and `bin\device_test.exe`.
+Builds the desktop host from the checkout and packages the engine built in the supplied tree. Refuses a tree whose binaries report another commit, a missing DLL, unpinned FFmpeg, or an audit error. The GPU tree must be built for exactly `gfx1201` and `gfx1200`, as the toolchain is set up (one package for both chips; `MANIFEST.json` lists them as `toolchain.gpu_targets`); a one-chip tree, or one whose targets differ from the toolchain's, is refused. The GPU package carries the RDNA4 validation kit (RX 9060 and RX 9070 series): `docs\VALIDATE-RDNA4.md`, `tools\validate-rdna4.ps1`, their 0.4.5 names `docs\VALIDATE-GFX1200.md` and `tools\validate-gfx1200.ps1`, and `bin\device_test.exe`.
 
 <!-- settings: ps:package.ps1 -->
 
 | Setting | Meaning | Default | Values | Who | Read at |
 |---|---|---|---|---|---|
-| `-BuildDir` | the built tree | `build-win\hip` | folder | developer | `win/package.ps1:70` |
-| `-Out` | where the zip goes | `dist\` | folder | developer | `win/package.ps1:71` |
-| `-WebView2Sdk` | extracted WebView2 SDK used for the desktop host and loader | `.toolchain/webview2` | folder | developer | `win/package.ps1:72` |
-| `-GooseAcp` | pinned Windows x64 Goose ACP executable | `.toolchain/goose/goose-acp.exe` | path | developer | `win/package.ps1:73` |
-| `-GooseServerArchive` | pinned Goose server runtime archive | pinned archive under `.toolchain/goose` | path | developer | `win/package.ps1:76` |
-| `-GooseLicense` | the pinned Goose ACP license text | `LICENSE.txt` beside Goose ACP | path | developer | `win/package.ps1:74` |
-| `-BetterBenchDir` | local checkout with the pinned BetterBench source and its NumPy install | `BetterBench` beside the Brilliance checkout | folder | developer | `win/package.ps1:75` |
+| `-BuildDir` | the built tree | `build-win\hip` | folder | developer | `win/package.ps1:79` |
+| `-Out` | where the zip goes | `dist\` | folder | developer | `win/package.ps1:80` |
+| `-WebView2Sdk` | extracted WebView2 SDK used for the desktop host and loader | `.toolchain/webview2` | folder | developer | `win/package.ps1:81` |
+| `-GooseAcp` | pinned Windows x64 Goose ACP executable | `.toolchain/goose/goose-acp.exe` | path | developer | `win/package.ps1:82` |
+| `-GooseServerArchive` | pinned Goose server runtime archive | pinned archive under `.toolchain/goose` | path | developer | `win/package.ps1:85` |
+| `-GooseLicense` | the pinned Goose ACP license text | `LICENSE.txt` beside Goose ACP | path | developer | `win/package.ps1:83` |
+| `-BetterBenchDir` | local checkout with the pinned BetterBench source and its NumPy install | `BetterBench` beside the Brilliance checkout | folder | developer | `win/package.ps1:84` |
 
 ## Keeping this page right
 

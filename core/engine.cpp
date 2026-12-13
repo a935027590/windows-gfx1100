@@ -11,7 +11,7 @@
 #include "gen/shape_driver.h"
 #include "gen/filter_driver.h"
 #include "kld.h"
-#include "pipe_tokens.h"
+#include "pipe_tokens.h"  // PP2XTP2: hugypufy
 #include "mm/processor.h"
 #include "mm/media.h"
 
@@ -36,7 +36,7 @@
 #if defined(_WIN32)
 #include "os/os.h"   /* Brilliance: os::full_path, os::file_size_mtime (prefix_file_identity) */
 #include "ppc/life.h"   /* Brilliance: ppc::save_stacks, for the pipeline prototype's watch */
-#include <csignal>      /* Brilliance: SIGTERM, the pipeline watch's stop (os::request_terminate) */
+#include <csignal>      /* PP2XTP2 (Brilliance): Brilliance: SIGTERM, the pipeline watch's stop (os::request_terminate) */
 #endif
 
 #include <numeric>
@@ -1137,7 +1137,7 @@ void Engine::drain_p2p_snaps() {
 Engine::~Engine() {
     /* The pipeline prototype's mirror thread waits on the plan relay and on parked requests:
      * it goes before anything it could touch does. */
-    stopping_.store(true, std::memory_order_release);
+    stopping_.store(true, std::memory_order_release);  // PP2XTP2: hugypufy
     pipe_cv_.notify_all();
     if (pipe_mirror_.joinable()) pipe_mirror_.join();
     /* Brilliance: the pipeline's watch and heartbeat, then this stage is done. */
@@ -1823,7 +1823,7 @@ void Engine::rank_loop(int index) {
 }
 
 /* ------------------------------------------------------------------ the scheduler thread */
-int Engine::prepare_release(const RadBatch* b, bool ahead, const StepPlan* plan) {
+int Engine::prepare_release(const RadBatch* b, bool ahead, const StepPlan* plan) {  // PP2XTP2: hugypufy
     /* The arena level, recalling lent arena memory if this step needs it. Every rank thread is
      * parked, so the level can change and a recall can drain both streams. */
     if (const int as = arena_step(b, ahead); as < 0) return as;
@@ -1879,7 +1879,7 @@ int Engine::prepare_release(const RadBatch* b, bool ahead, const StepPlan* plan)
         }
     }
     /* A checkpoint inside the step: every rank's Ctx copies into its stage (Ctx::set_ckpt_snap). */
-    return ckpt_stage_arm(b, plan ? *plan : sched_.plan());
+    return ckpt_stage_arm(b, plan ? *plan : sched_.plan());  // PP2XTP2: hugypufy
 }
 
 static inline void pipe_mark(const char* what, int step);
@@ -1965,7 +1965,7 @@ int Engine::issue_ahead(const RadBatch** out, std::vector<uint64_t>& cancel) {
  * step in flight's chain has not been uploaded yet, and its tokens are not this engine's to keep
  * anyway. Its checkpoints are saved there too, before the next sibling is released: a later step
  * with a checkpoint inside it writes the same stage this step's save copies out of. */
-int Engine::issue_sibling(const RadBatch** out, std::vector<uint64_t>& cancel) {
+int Engine::issue_sibling(const RadBatch** out, std::vector<uint64_t>& cancel) {  // PP2XTP2: hugypufy
     *out = nullptr;
     /* A flex release or a quiet window waits for a step boundary with nothing in flight. */
     if (flex_pending_.load(std::memory_order_acquire) || quiet_pending_.load(std::memory_order_acquire))
@@ -2035,7 +2035,7 @@ int Engine::fail_loop(int st) {
     }
     stopping_.store(true, std::memory_order_release);
     /* Brilliance: the pipeline prototype's other stage leaves too (its waits see the ABORT word). */
-    if (pipe_link_) {
+    if (pipe_link_) {  // PP2XTP2: Brilliance
         pipe_link_->set_abort(pipe::kAbortStepFailed, "stage %d's step loop stopped: %s",
                               pipe_link_->stage(), rad_strerror(st < 0 ? st : RAD_E_STATE));
         pipe_link_->set_state(pipe::kStateFailed);
@@ -2055,7 +2055,7 @@ int Engine::fail_loop(int st) {
  * which gives them; 0 none. Negative, said, where the stage cannot serve: a value other than 0/2 or
  * 1/2, one process a card (PPC-1), chunk slicing (S-02: a slice runs some layers, a stage owns
  * others), or the link or token relay cannot be opened (Brilliance, 0.4.2). */
-int Engine::pipe_role() {
+int Engine::pipe_role() {  // PP2XTP2: hugypufy
     if (pipe_role_ >= 0) return pipe_role_;
     pipe_role_ = 0;
     const char* e = std::getenv("RADIANCE_PIPE_STAGE");
@@ -2506,7 +2506,7 @@ int Engine::step_loop() {
     }
     /* The pipeline-parallel prototype (core/pipe_tokens.h): with several requests a step the last
      * stage mirrors the first's plans from a thread of its own (Engine::pipe_mirror_loop). */
-    if (pipe_role() < 0) return fail_loop(RAD_E_STATE);
+    if (pipe_role() < 0) return fail_loop(RAD_E_STATE);  // PP2XTP2: hugypufy
     if (pipe_role() > 0 && tree_) {
         RAD_ERR("pipeline prototype: drafter '%s' proposes trees; the first stage mirrors a chain's "
                 "drafts only", drafter_.name);
@@ -2572,7 +2572,7 @@ int Engine::step_loop() {
     /* A step that runs for 20 s reports where the step loop waits: its syscall and its stack.
      * Every iteration, idle or not, marks progress, so only a stuck step is reported. */
     rad::StallWatch step_watch("step", 20000);
-    if (pipe_link_) pipe_link_->set_state(pipe::kStateServing);
+    if (pipe_link_) pipe_link_->set_state(pipe::kStateServing);  // PP2XTP2: Brilliance
     while (!stopping_.load(std::memory_order_acquire)) {
         step_watch.progress();
         /* Brilliance: the pipeline prototype's other stage is gone, stopping or aborted
@@ -2621,7 +2621,7 @@ int Engine::step_loop() {
         const uint64_t woke = issued ? 0 : sched_.wake_seq();
         int step_st = RAD_OK;
         if (issued) sched_.promote_next();
-        else if (pipe_role() == 2) {
+        else if (pipe_role() == 2) {  // PP2XTP2: hugypufy
             /* The mirror builds nothing before the planner's plan for its next step is applied
              * (Engine::pipe_mirror_loop). With none within a few milliseconds it idles as an
              * empty engine does, and applying one wakes it. */
@@ -2652,7 +2652,7 @@ int Engine::step_loop() {
          * checks its step against it (Engine::pipe_plan_step). A step the first stage planned
          * behind the one before it (the batch split, Engine::issue_sibling) published its plan
          * then, before its forward pass was released. */
-        if (b && b->draft_pass == 0 && pipe_role() > 0 && !issued) {
+        if (b && b->draft_pass == 0 && pipe_role() > 0 && !issued) {  // PP2XTP2: hugypufy
             const int ps = pipe_plan_step(b);
             if (ps < 0) return fail_loop(ps);
             /* The mirror may now admit the next plan's requests (Engine::pipe_mirror_loop). */
@@ -2947,7 +2947,7 @@ int Engine::step_loop() {
         /* Snapshot after the step that produced the state (save_checkpoints). Where a block
          * drafter's window rides in the snapshot, its context pass must store the step's rows
          * first, so the card's driver saves right behind that pass instead. */
-        if (!(block_drafting() && drafter_snap_) || pipe_role() == 1) {
+        if (!(block_drafting() && drafter_snap_) || pipe_role() == 1) {  // PP2XTP2: hugypufy
             const int ss = save_checkpoints();
             if (ss < 0) return fail_loop(ss);
         }
@@ -2958,7 +2958,7 @@ int Engine::step_loop() {
          * step. */
         /* The pipeline prototype's first stage drafts nothing (Engine::pipe_draft_step): it takes
          * the last stage's drafts over the token relay. */
-        if (pipe_role() != 1)
+        if (pipe_role() != 1)  // PP2XTP2: hugypufy
             st = block_drafting() ? issue_block_drafter(b->step, so)
                                   : issue_serial_drafter(b->step, so);
         if (st < 0) return fail_loop(st);
@@ -3008,7 +3008,7 @@ int Engine::step_loop() {
             }
         }
         if (!defer_ahead && !tp_shared) {
-            st = issue_ahead(&ahead, cancel);
+            st = issue_ahead(&ahead, cancel);  // PP2XTP2: hugypufy
             if (st < 0) return fail_loop(st);
         }
         if (b && pipe_role() > 0) pipe_mark("issued", b->step);   /* the trunk pass released to the ranks; the split: the other group's next step behind it */
@@ -3068,7 +3068,7 @@ int Engine::step_loop() {
         /* The CPU tail (core/runtime/cputail.h): merges that ran past the watchdog (the card
          * recomputed them, the output is correct) and the switch-off, logged. */
         for (auto& rk : ranks_) rk->ctx.ct_poll();
-        if (b && pipe_role() > 0 && !sib) pipe_mark("collected", b->step);   /* this stage's own card is done with the step */
+        if (b && pipe_role() > 0 && !sib) pipe_mark("collected", b->step);   /* PP2XTP2 (hugypufy): this stage's own card is done with the step */
         if (t_on) phase_mark(PH_COLLECT);
         if (st < 0) return fail_loop(st);
         if (b->step == test_fault_step_ && test_fault_late_) test_fault_latched_ = true;
@@ -3149,7 +3149,7 @@ int Engine::step_loop() {
          * model's, the first stage's are its own layers'. The last stage gives each step's here,
          * as soon as they are read back; the first takes them in place of its own, before anything
          * commits or streams one. (Taken before the join when a split sibling is in flight.) */
-        if (!sib) {
+        if (!sib) {  // PP2XTP2: hugypufy
             st = take_record();
             if (st < 0) return fail_loop(st);
         }
@@ -3167,7 +3167,7 @@ int Engine::step_loop() {
         res.path = so.path.empty() ? nullptr : so.path.data();
         st = sched_.commit(res);
         if (t_on) phase_mark(PH_COMMIT);
-        if (b && pipe_role() > 0) pipe_mark("committed", b->step);
+        if (b && pipe_role() > 0) pipe_mark("committed", b->step);  // PP2XTP2: hugypufy
         if (st < 0) { RAD_ERR("commit: %s", rad_strerror(st)); return fail_loop(st); }
         /* With the ids read ahead of the drafter's passes, the commit streamed the tokens while
          * the card ran them. Wait for the passes now, before reading stream_ctl_p_ (copied behind
@@ -3210,7 +3210,7 @@ int Engine::step_loop() {
         /* The drafter for the next step already ran on the card; what remains is to check its
          * acceptance against the host's and publish its proposals. Each driver returns
          * immediately for a kind that is not its own. */
-        if (pipe_role() != 1)
+        if (pipe_role() != 1)  // PP2XTP2: hugypufy
             st = block_drafting() ? finish_block_drafter(so) : finish_serial_drafter(so);
         if (st < 0) return fail_loop(st);
         if (so.n_rows > 0) {
@@ -3269,7 +3269,7 @@ int Engine::step_loop() {
         }
     }
     /* Brilliance: a stop (Ctrl-Break's drain): the other stage's waits end as "stopping". */
-    if (pipe_link_) pipe_link_->set_state(pipe::kStateLeaving);
+    if (pipe_link_) pipe_link_->set_state(pipe::kStateLeaving);  // PP2XTP2: Brilliance
     return RAD_OK;
 }
 
@@ -3570,7 +3570,7 @@ int Engine::ckpt_stage_open() {
     return RAD_OK;
 }
 
-int Engine::ckpt_stage_arm(const RadBatch* b, const StepPlan& plan) {
+int Engine::ckpt_stage_arm(const RadBatch* b, const StepPlan& plan) {  // PP2XTP2: hugypufy
     if (ck_stage_off_.size() != ranks_.size() || ck_stage_off_.empty() || ck_stage_off_[0].empty())
         return RAD_OK;
     const StepEntry* in = nullptr;
@@ -5771,7 +5771,7 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
     EngineScope es(owner_, cfg_.served_model_name.c_str());
     /* The pipeline-parallel prototype's role and relays are looked for here, once, on this
      * thread: the server's bridge and the step loop both ask for them after. */
-    if (pipe_role() < 0) return RAD_E_STATE;
+    if (pipe_role() < 0) return RAD_E_STATE;  // PP2XTP2: hugypufy
     startup_watch_ = std::move(watch);
     if (ranks_.empty() || !ranks_[0]->ctx.program()) {
         RAD_ERR("serve: start() has not run, or stopped at --debug-graph");
