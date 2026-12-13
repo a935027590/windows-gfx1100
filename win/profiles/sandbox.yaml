@@ -187,8 +187,9 @@ models:
   ornith-1.5-35b-1card-16g:              # profiles/ornith-1.5-35b-1card-16g.yaml (its model: ornith-1.5-35b-a3b), 1 card
     model: D:/models/hf/keptn/ornith-1.5-35b-a3b-w4a8/ornith-1.5-35b-a3b-w4a8.rad
     tp: 1
-    host-pool-mib: 10240
+    host-pool-mib: 9728
     placement: expert_tiered
+    checkpoint-slots: 4
     max-model-len: 65536
     max-num-seqs: 2
     max-num-batched-tokens: 2048
@@ -257,9 +258,9 @@ models:
     max-model-len: 65536
     kv-cache-dtype: i8
     placement: expert_tiered
-    host-pool-mib: 10240
-    prefix-cache-mib: 1024
-    checkpoint-slots: 8
+    host-pool-mib: 8960
+    prefix-cache-mib: 0
+    checkpoint-slots: 4
     num-speculative-tokens: auto
     draft-window: adaptive
     draft-hybrid: on
@@ -324,7 +325,7 @@ models:
     host-pool-mib: 40960
     weights-disk-tier: true
     expert-ram-mib: 24576
-    max-model-len: 4096
+    max-model-len: 32768
     max-num-seqs: 1
     max-num-batched-tokens: 512
     kv-cache-dtype: bf16
@@ -565,7 +566,7 @@ models:
     p2p: off
     placement: expert_tiered
     host-pool-mib: 16384
-    max-model-len: 4096
+    max-model-len: 32768
     max-num-seqs: 2
     max-num-batched-tokens: 512
     kv-cache-dtype: bf16

@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 // ktqr4d_common.hip.h -- the device code every kernel of this library shares: types, the trellis decode in
 // registers, the 128-point rotations, WTAB addressing and run finding, the input rotation of one prep task, the LDS
 // split-K reduction and the per-16-row-block epilogue. Included by the kernel files (ktqi_nt.hip.h, ktqi_a8_prep.hip,
@@ -92,24 +95,73 @@ static __device__ __forceinline__ void lds_barrier() {
   __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "workgroup", "local");
 }
 
-// lane ^ 16 for the epilogue's 16-point stage (__shfl_xor: ds_bpermute_b32, an LDS-crossbar round trip per value).
+// lane ^ 16 for the epilogue's 16-point stage (v_permlanex16_b32: VALU op, zero LDS-crossbar traffic).
 static __device__ __forceinline__ float swap16(float x) {
-  return __shfl_xor(x, 16, 32);
+  return __builtin_bit_cast(float, __builtin_amdgcn_permlanex16(__builtin_bit_cast(int, x), __builtin_bit_cast(int, x),
+                                                                0x76543210, (int)0xFEDCBA98, false, false));
 }
 
-static __device__ __forceinline__ unsigned short f32_to_bf16(float f) {  // round to nearest even
+static __device__ __forceinline__ unsigned short f32_to_bf16(float f) {  // round to nearest even, preserve NaN
   const unsigned u = __builtin_bit_cast(unsigned, f);
+  if ((u & 0x7fffffffu) > 0x7f800000u) return (unsigned short)((u >> 16) | 0x0040u);
   return (unsigned short)((u + 0x7fffu + ((u >> 16) & 1u)) >> 16);
 }
 
 template <int CTRL>
 static __device__ __forceinline__ float dpp_f(float v) {  // row_xmask: lane ^ mask within each row of 16
-  return __builtin_bit_cast(float, __builtin_amdgcn_update_dpp(0, __builtin_bit_cast(int, v), CTRL, 0xF, 0xF, false));
+  return __builtin_bit_cast(float, __builtin_amdgcn_update_dpp(0, __builtin_bit_cast(int, v), CTRL, 0xF, 0xF, true));
 }
 
 static __device__ __forceinline__ float x16_f(float v) {  // lane ^ 16
   return __builtin_bit_cast(float, __builtin_amdgcn_permlanex16(__builtin_bit_cast(int, v), __builtin_bit_cast(int, v),
                                                                 0x76543210, (int)0xFEDCBA98, false, false));
+}
+
+// Wave-uniform (EXEC == 0xFFFFFFFF) f32 sum across all 32 lanes in xor 16, 8, 4, 2, 1 butterfly order.
+static __device__ __forceinline__ float ktqi_wave_sum_f32(float v) {
+  v += swap16(v);
+  v += dpp_f<0x168>(v);
+  v += dpp_f<0x164>(v);
+  v += dpp_f<0x162>(v);
+  v += dpp_f<0x161>(v);
+  return v;
+}
+
+// Wave-uniform (EXEC == 0xFFFFFFFF) even/odd half-wave i32 sum (xor 2, 4, 8, 16) for MAD byte-sum biases.
+static __device__ __forceinline__ int ktqi_mad_half_sum_i32(int s4) {
+  uint32_t u = (uint32_t)s4;
+  u += (uint32_t)__builtin_amdgcn_update_dpp(0, (int)u, 0x162, 0xF, 0xF, true);
+  u += (uint32_t)__builtin_amdgcn_update_dpp(0, (int)u, 0x164, 0xF, 0xF, true);
+  u += (uint32_t)__builtin_amdgcn_update_dpp(0, (int)u, 0x168, 0xF, 0xF, true);
+  u += (uint32_t)__builtin_amdgcn_permlanex16((int)u, (int)u, 0x76543210, (int)0xFEDCBA98, true, false);
+  return (int)u;
+}
+
+// Wave-uniform (EXEC == 0xFFFFFFFF) inclusive i32 prefix sum across lanes 0..31 via row_shr + readlane(15).
+static __device__ __forceinline__ int ktqi_wave_prefix_i32(int x, int lane) {
+  uint32_t u = (uint32_t)x;
+  u += (uint32_t)__builtin_amdgcn_update_dpp(0, (int)u, 0x111, 0xF, 0xF, true);
+  u += (uint32_t)__builtin_amdgcn_update_dpp(0, (int)u, 0x112, 0xF, 0xF, true);
+  u += (uint32_t)__builtin_amdgcn_update_dpp(0, (int)u, 0x114, 0xF, 0xF, true);
+  u += (uint32_t)__builtin_amdgcn_update_dpp(0, (int)u, 0x118, 0xF, 0xF, true);
+  const uint32_t lo = (uint32_t)__builtin_amdgcn_readlane((int)u, 15);
+  return (int)(lane >= 16 ? u + lo : u);
+}
+
+// R9700 (gfx1201, 64 CUs, 2048 wave slots) full-card scheduling cliff: a grid whose wavefront count W
+// lands in (2048*k - 32, 2048*k] (W % 2048 == 0 or W % 2048 > 2016: 253..256 8-wave WGs, 505..512 4-wave
+// WGs) runs ~5.3x slower (27.6 us vs 5.2 us). Pad `rows` past that window when possible.
+constexpr uint32_t kKtqiCliffWaves  = 2048;
+constexpr uint32_t kKtqiCliffWindow = 32;
+static __host__ __device__ __forceinline__ uint32_t ktqi_cliff_rows(uint32_t rows, uint32_t per_row,
+                                                                    uint32_t waves) {
+  if (rows == 0 || (uint64_t)per_row * waves % kKtqiCliffWaves == 0) return rows;
+  uint32_t r = rows;
+  for (int i = 0; i < 64; ++i, ++r) {
+    const uint64_t w = (uint64_t)r * per_row * waves % kKtqiCliffWaves;
+    if (w != 0 && w <= kKtqiCliffWaves - kKtqiCliffWindow) return r;
+  }
+  return rows;
 }
 
 template <int CTRL>
@@ -287,22 +339,53 @@ struct Planes {
 
 #define KTQR4D_KARG_PREFETCH() ((void)0)
 
-static __device__ __forceinline__ Planes planes_of(const Ktqr4dGemm& p, int e) {
-  // A class picked field by field: indexing the argument block by a runtime index would copy it to the stack.
+typedef const __attribute__((address_space(4))) Ktqr4dCls KargKtqr4dCls;
+template <class G>
+static __device__ __forceinline__ const KargKtqr4dCls& ktqi_karg_cls(int c) {
+  static_assert(offsetof(G, cls) == 0, "cls must sit at byte offset 0 of the kernarg block");
+  typedef const __attribute__((address_space(4))) char KargByte;
+  return ((const KargKtqr4dCls*)((KargByte*)__builtin_amdgcn_kernarg_segment_ptr() + offsetof(G, cls)))[c];
+}
+
+template <class G>
+static __device__ __forceinline__ Planes planes_of(const G& p, int e) {
+  // Read class record straight from the constant kernarg segment (address_space(4)) at a uniform index so LLVM
+  // never folds a 4-way select into a dynamic address on the by-value argument block (which would spill the entire
+  // 496-B KtqiMoe struct into per-lane private scratch memory). Every kernel calling planes_of takes Ktqr4dDenseGemm,
+  // Ktqr4dGemm, KtqiGemm, or KtqiMoe as its first parameter, with cls[] at byte offset 0 of the kernarg segment.
   Planes q;
-  const int c = e % p.n_class, j = e / p.n_class;
-  const Ktqr4dCls& C0 = p.cls[0];
-  const Ktqr4dCls& C1 = p.cls[1];
-  q.codes = (const unsigned*)entry_at(c ? C1.codes : C0.codes, c ? C1.codes_s0 : C0.codes_s0, j);
-  q.suh = (const _Float16*)entry_at(c ? C1.suh : C0.suh, c ? C1.suh_s0 : C0.suh_s0, j);
-  const void* s1 = c ? C1.suh1 : C0.suh1;
-  q.suh1 = s1 ? (const _Float16*)entry_at(s1, c ? C1.suh1_s0 : C0.suh1_s0, j) : q.suh;
-  q.svh = (const _Float16*)entry_at(c ? C1.svh : C0.svh, c ? C1.svh_s0 : C0.svh_s0, j);
-  const void* dn = c ? C1.dn_suh : C0.dn_suh;
-  q.dn_suh = p.h_rot && dn ? (const _Float16*)entry_at(dn, c ? C1.dn_suh_s0 : C0.dn_suh_s0, j) : nullptr;
-  q.rows = c ? C1.rows : C0.rows;
-  q.cols = c ? C1.cols : C0.cols;
-  return q;
+  constexpr int kMaxCls = (int)(sizeof(p.cls) / sizeof(p.cls[0]));
+  if constexpr (kMaxCls == 1) {
+    const Ktqr4dCls& C = p.cls[0];
+    q.codes = (const unsigned*)entry_at(C.codes, C.codes_s0, e);
+    q.suh = (const _Float16*)entry_at(C.suh, C.suh_s0, e);
+    q.suh1 = C.suh1 ? (const _Float16*)entry_at(C.suh1, C.suh1_s0, e) : q.suh;
+    q.svh = (const _Float16*)entry_at(C.svh, C.svh_s0, e);
+    q.dn_suh = p.h_rot && C.dn_suh ? (const _Float16*)entry_at(C.dn_suh, C.dn_suh_s0, e) : nullptr;
+    q.rows = C.rows;
+    q.cols = C.cols;
+    return q;
+  } else {
+    const int nc = p.n_class;
+    const int c = (nc == 4) ? (e & 3) : (nc == 2 ? (e & 1) : 0);
+    const int j = __builtin_amdgcn_readfirstlane((nc == 4) ? (e >> 2) : (nc == 2 ? (e >> 1) : e));
+    const KargKtqr4dCls& C = ktqi_karg_cls<G>(__builtin_amdgcn_readfirstlane(c));
+    const uint32_t cs0 = (uint32_t)__builtin_amdgcn_readfirstlane((int)C.codes_s0);
+    const uint32_t ss0 = (uint32_t)__builtin_amdgcn_readfirstlane((int)C.suh_s0);
+    const uint32_t s10 = (uint32_t)__builtin_amdgcn_readfirstlane((int)C.suh1_s0);
+    const uint32_t vs0 = (uint32_t)__builtin_amdgcn_readfirstlane((int)C.svh_s0);
+    const uint32_t ds0 = (uint32_t)__builtin_amdgcn_readfirstlane((int)C.dn_suh_s0);
+    q.codes = (const unsigned*)entry_at(ktqi_uniform_ptr(C.codes), cs0, j);
+    q.suh = (const _Float16*)entry_at(ktqi_uniform_ptr(C.suh), ss0, j);
+    const void* s1 = ktqi_uniform_ptr(C.suh1);
+    q.suh1 = s1 ? (const _Float16*)entry_at(s1, s10, j) : q.suh;
+    q.svh = (const _Float16*)entry_at(ktqi_uniform_ptr(C.svh), vs0, j);
+    const void* dn = ktqi_uniform_ptr(C.dn_suh);
+    q.dn_suh = p.h_rot && dn ? (const _Float16*)entry_at(dn, ds0, j) : nullptr;
+    q.rows = __builtin_amdgcn_readfirstlane(C.rows);
+    q.cols = __builtin_amdgcn_readfirstlane(C.cols);
+    return q;
+  }
 }
 
 // LDS split-K: the partials of waves ksplit > 0 through LDS into the ksplit-0 waves, summed in wave order
@@ -342,8 +425,8 @@ static __device__ __forceinline__ void splitk_reduce(v8f (&acc)[NPW], float* lds
 // a dropped row in the run is written as zeros, rows past the run are not written. Workgroup-wide (two barriers).
 // (epilogue_block follows svh_early below.)
 //
-// v3 EPI 1: gate_up's h block staged at this LDS byte offset (16 rows x 128 f16 = 4 KB, past the epilogue's 16 KB
-// of tiles; the launcher allocates kHrotStage + 4096 at least).
+// Epilogue LDS footprint for gate_up (16 KiB: 2 matrices x 8 tiles x 256 floats). When p.h_rot != 0,
+// epilogue_block reuses lds[0..4096) after a barrier to stage the 16 x 128 f16 rotated h block.
 constexpr int kHrotStage = 16384;
 
 // Output tiles t (0..7 of a 128-column block) a wave writes in the epilogue: 8 / WV, or one for the first 8 waves when
@@ -383,11 +466,15 @@ static __device__ __forceinline__ void svh_early(const Planes& w, int col_local,
 // yr16 (ktqi, EPI 2 without EPIB): the weight's rows are in R16 order -- output s = n0 + e is stored at column
 // ((s >> 4) & 7) width / 8 + (s >> 7) 16 + (s & 15) = t width / 8 + cb 16 + 8 h + e (ktqi_encoding.h); svh stays
 // indexed by s. 0: n0.
-template <int NPW, int MATS, bool PRE = false, bool EPIB = false, bool EPIC = false, bool RELU2 = false>
-static __device__ __forceinline__ void epilogue_block(const Ktqr4dGemm& p, const Planes& w, const v8f (&acc)[NPW],
+template <int NPW, int MATS, bool PRE = false, bool EPIB = false, bool EPIC = false, bool RELU2 = false,
+          bool LAST_BAR = true, bool ACC_OUT = false, class G>
+static __device__ __forceinline__ void epilogue_block(const G& p, const Planes& w, const v8f (&acc)[NPW],
                                                       int col_local, int ksplit, int lane, int cb, int row,
                                                       bool in_run, bool live, float* lds,
-                                                      const v8h (*svp)[MATS] = nullptr, int yr16 = 0) {
+                                                      const v8h (*svp)[MATS] = nullptr, int yr16 = 0,
+                                                      const void* ew = nullptr, int64_t ew_pitch = 0, int ew_f32 = 1,
+                                                      int32_t* acc_i32 = nullptr, void* ovf = nullptr,
+                                                      uint32_t inv_k = 0u, int M_tok = 0, int slot = -1) {
   constexpr int WV = 8 * MATS / NPW;
   constexpr float RS = 0.08838834764831845f;  // 1 / sqrt(128)
   constexpr int OPW = epi_opw<NPW, MATS>();
@@ -446,7 +533,7 @@ static __device__ __forceinline__ void epilogue_block(const Ktqr4dGemm& p, const
           st_row<kStY>((unsigned short*)p.y + (size_t)row * p.y_pitch + n0, out);
         }
       }
-      lds_barrier();  // the exchange buffers are rewritten next pass
+      if constexpr (LAST_BAR) lds_barrier();  // the exchange buffers are rewritten next pass
       return;
     }
   }
@@ -462,6 +549,7 @@ static __device__ __forceinline__ void epilogue_block(const Ktqr4dGemm& p, const
   }
   lds_barrier();
   [[maybe_unused]] float epc_e[8], epc_o[8];  // EPIC: the even / odd tiles' sums
+  [[maybe_unused]] v4u hrot_u[OPW];
   if (!ksplit && writer && in_run) {
 #pragma unroll
     for (int o = 0; o < OPW; o++) {
@@ -494,8 +582,8 @@ static __device__ __forceinline__ void epilogue_block(const Ktqr4dGemm& p, const
           out_hv[e] = live ? (_Float16)(av * uv) : (_Float16)0.f;
         }
         const v4u out_u = __builtin_bit_cast(v4u, out_hv);
-        if (p.h_rot)  // v3 EPI 1: staged, rotated below with down's suh before it is stored
-          *(v4u*)((_Float16*)((unsigned char*)lds + kHrotStage) + (lane & 15) * 128 + 16 * t + 8 * h) = out_u;
+        if (p.h_rot)  // v3 EPI 1: staged into lds[0..4096) after xs reads finish below
+          hrot_u[o] = out_u;
         else
           st_row<kStH>((_Float16*)p.y + (size_t)row * p.y_pitch + n0, out_u);
       } else {  // EPI 2: y = bf16((had * 1/sqrt(128)) * svh)
@@ -538,9 +626,51 @@ static __device__ __forceinline__ void epilogue_block(const Ktqr4dGemm& p, const
           }
           const v4u out_u = __builtin_bit_cast(v4u, out_hv);
           if (p.h_rot)
-            *(v4u*)((_Float16*)((unsigned char*)lds + kHrotStage) + (lane & 15) * 128 + 16 * t + 8 * h) = out_u;
+            hrot_u[o] = out_u;
           else
             st_row<kStH>((_Float16*)p.y + (size_t)row * p.y_pitch + n0, out_u);
+        } else if constexpr (ACC_OUT) {
+          if (live && slot >= 0 && (uint32_t)slot < (uint32_t)M_tok * (uint32_t)p.top_k) {
+            const uint32_t tok = inv_k
+                ? (uint32_t)min((uint32_t)__umulhi((uint32_t)slot, inv_k), (uint32_t)(M_tok - 1))
+                : (uint32_t)min((uint32_t)slot, (uint32_t)(M_tok - 1));
+            const uint32_t kj = min((uint32_t)slot - tok * (uint32_t)p.top_k, (uint32_t)(p.top_k - 1));
+            const float ew_v = ew_f32
+                ? ((const float*)ktqi_uniform_ptr(ew))[(size_t)tok * (size_t)ew_pitch + kj]
+                : __builtin_bit_cast(float, (unsigned)((const uint16_t*)ktqi_uniform_ptr(ew))[(size_t)tok * (size_t)ew_pitch + kj] << 16);
+            int32_t* const dst = (int32_t*)ktqi_uniform_ptr(acc_i32) + (size_t)tok * (size_t)p.y_cols + n0;
+            unsigned* const ovf_cnt = (unsigned*)ktqi_uniform_ptr(ovf);
+            int32_t* const ovf_rec = (int32_t*)((unsigned char*)ovf_cnt + 256);
+            const float w_rs = RS * ew_v;
+            /* Keep top_k * |qv| <= INT32_MAX (qv = round(val * 32768)) across any top_k >= 9
+             * (e.g. top_k = 9 on Nemotron-H 74B) while staying bit-identical at 8192.0f for top_k <= 8. */
+            const float acc_lim = p.top_k > 8 ? (65535.0f / (float)p.top_k) : 8192.0f;
+#pragma unroll
+            for (int e = 0; e < 8; e++) {
+              const float val = (r[e] * w_rs) * sv[e];
+              if (fabsf(val) < acc_lim) {
+                const int qv = __float2int_rn(val * 32768.0f);
+                if (qv != 0) atomicAdd(dst + e, qv);
+              } else {
+                const unsigned idx = atomicAdd(ovf_cnt, 1u);
+                if (idx < 65536u) {
+                  ovf_rec[3u * idx + 0u] = (int32_t)tok;
+                  ovf_rec[3u * idx + 1u] = (int32_t)(n0 + e);
+                  ovf_rec[3u * idx + 2u] = __builtin_bit_cast(int32_t, val);
+                }
+              }
+            }
+          }
+        } else if constexpr (__is_same(G, Ktqr4dGemm)) {
+          /* MoE down output y is always BF16 (d->y_dt == 0, yr16 == 0); eliding dead f16/f32/yr16
+           * branches trims 142K instructions across ktqi.so, and bitwise masking preserves +0x0000 on !live. */
+          const unsigned live_m = live ? 0xFFFFFFFFu : 0u;
+          v4u out;
+#pragma unroll
+          for (int q = 0; q < 4; q++)
+            out[q] = (((unsigned)f32_to_bf16((r[2 * q] * RS) * sv[2 * q]) |
+                       ((unsigned)f32_to_bf16((r[2 * q + 1] * RS) * sv[2 * q + 1]) << 16)) & live_m);
+          st_row<kStY>((unsigned short*)p.y + (size_t)row * p.y_pitch + n0, out);
         } else {
         const int ny = yr16 ? t * (width / 8) + cb * 16 + 8 * h : n0;   // the store's column (R16: the vocabulary row)
         if (p.y_dt == 2) {  // the dense GEMM's f16 y
@@ -576,11 +706,20 @@ static __device__ __forceinline__ void epilogue_block(const Ktqr4dGemm& p, const
       // v3 EPI 1 (h_rot): the block's h rows, staged above, rotated with DOWN's suh -- exactly down's step 1
       // (prep_rotate for down: x = h f16, suh = down's, rotate128's rounding), so the pair is bit-identical to the
       // h_rot = 0 pair. With p.h_rot == 2 (opt-in fused h_a8), quantize each rotated 128-feature block directly to
-      // a8g128 (int8 aq[y_cols] + f32 sa[y_cols / 128]) in-place in the row's 2 * y_pitch bytes so down skips
-      // moe_prep. One wave a row of the pass; a row not in the run is not written, a dropped row is zeros.
+      // compact a8g128 + MAD byte-sum biases (int8 aq[y_cols] + f32 sa[ncb] + i32 bs[2*ncb]) in-place in the row's
+      // 2 * y_pitch bytes so down skips moe_prep in both AUTO (dot_run + i8 WMMA) and I8 modes.
+      // One wave a row of the pass; a row not in the run is not written, a dropped row is zeros.
+      lds_barrier();
+      if (!ksplit && writer && in_run) {
+#pragma unroll
+        for (int o = 0; o < OPW; o++) {
+          const int t = col_local * OPW + o;
+          *(v4u*)((_Float16*)lds + (lane & 15) * 128 + 16 * t + 8 * h) = hrot_u[o];
+        }
+      }
       lds_barrier();
       typedef const __attribute__((address_space(1))) v2u* gv2;
-      const _Float16* hst = (const _Float16*)((const unsigned char*)lds + kHrotStage);
+      const _Float16* hst = (const _Float16*)lds;
       const int nwv = (int)KTQR4D_BDIM / WAVE32, wv = __builtin_amdgcn_readfirstlane((int)(threadIdx.x / WAVE32));
       const int rc = row - (lane & 15);
       const v2u sr = *(gv2)((const unsigned char*)w.dn_suh + (size_t)(cb * 128 + 4 * lane) * 2);
@@ -589,7 +728,9 @@ static __device__ __forceinline__ void epilogue_block(const Ktqr4dGemm& p, const
         const bool li = __builtin_amdgcn_readlane((int)live, i);
         const v2u xr = *(const v2u*)(hst + i * 128 + 4 * lane);
         const v2u o = li ? rotate128_math(xr, sr, true, lane) : (v2u)(0u);
-        if (p.h_rot == 2) {
+        if (p.h_rot >= 2) {
+          const int h_w = MATS == 2 ? w.rows / 2 : w.rows;
+          const int ncb_h = h_w / 128;
           unsigned char* const rb = (unsigned char*)p.y + (size_t)(rc + i) * (size_t)p.y_pitch * 2;
           if (li) {
             const unsigned w0 = o[0], w1 = o[1];
@@ -607,10 +748,19 @@ static __device__ __forceinline__ void epilogue_block(const Ktqr4dGemm& p, const
                                 ((unsigned)(ktqi_a8_q((float)hb[0], inv) & 0xFF) << 16) |
                                 ((unsigned)(ktqi_a8_q((float)hb[1], inv) & 0xFF) << 24);
             *(unsigned*)(rb + (size_t)(cb * 128 + 4 * lane)) = q4;
-            if (lane == 0) ((float*)(rb + (size_t)p.y_cols))[cb] = sc;
+            if (lane == 0) ((float*)(rb + (size_t)h_w))[cb] = sc;
+            if (p.h_rot == 2) {
+              /* MAD byte-sum biases only needed when down may run dot_run (AUTO/DOT).
+               * p.h_rot == 3 skips this reduction and store on pure I8 prefill. */
+              const int s4 = ktqi_mad_half_sum_i32(
+                  __builtin_amdgcn_sudot4(true, (int)q4, true, 0x01010101, 0, false));
+              if (lane < 2) ((int*)(rb + (size_t)h_w + (size_t)4 * ncb_h))[2 * cb + lane] = 126 * s4;
+            }
           } else {
             *(unsigned*)(rb + (size_t)(cb * 128 + 4 * lane)) = 0u;
-            if (lane == 0) ((float*)(rb + (size_t)p.y_cols))[cb] = 0.0f;
+            if (lane == 0) ((float*)(rb + (size_t)h_w))[cb] = 0.0f;
+            if (p.h_rot == 2 && lane < 2)
+              ((int*)(rb + (size_t)h_w + (size_t)4 * ncb_h))[2 * cb + lane] = 0;
           }
         } else {
           st_row<kStH>((_Float16*)p.y + (size_t)(rc + i) * p.y_pitch + cb * 128 + 4 * lane, o);
@@ -618,7 +768,7 @@ static __device__ __forceinline__ void epilogue_block(const Ktqr4dGemm& p, const
       }
     }
   }
-  lds_barrier();  // xs (and, next pass, the rotated rows) are rewritten
+  if constexpr (LAST_BAR) lds_barrier();  // xs (and, next pass, the rotated rows) are rewritten
 }
 
 #endif  // KTQR4D_COMMON_HIP_H

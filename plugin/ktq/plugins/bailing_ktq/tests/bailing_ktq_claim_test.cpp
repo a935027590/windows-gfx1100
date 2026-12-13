@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, keptn42, and the radiance contributors
 /* bailing_ktq_claim_test.cpp -- verify ABI 48 claim exports and probe() for bailing_ktq.so via dlopen. */
 #include <rad_abi.h>
 #include <rad_builder.h>
@@ -37,6 +39,7 @@ void check_probe(void* h) {
     RadArchProbe p_text{};
     check(probe_fn(&base, &p_text) == RAD_OK && p_text.shape_probe_ok == 1 &&
           p_text.control_vector_ok == 1 && p_text.chain_pays == RAD_CHAIN_ALWAYS &&
+          p_text.ckpt_snap_ok == 1 &&
           p_text.kv_stream_ok == 0 && p_text.draft_depth == 0 && p_text.draft_depth_fixed == 0 &&
           p_text.enc_merge == 0,
           "rad_arch_probe text-only fields");
@@ -78,7 +81,7 @@ void claims(const std::string& so, const char* want_id, const char* want_quant) 
     const auto ver_fn = reinterpret_cast<uint32_t (*)()>(dlsym(h, "rad_plugin_abi_version"));
     const auto claims_fn = reinterpret_cast<const RadArchClaim* (*)(int*)>(dlsym(h, "rad_arch_claims"));
     const auto mi_fn = reinterpret_cast<int (*)()>(dlsym(h, "rad_arch_multi_instance"));
-    check(ver_fn != nullptr && ver_fn() == RAD_ABI_VERSION, "rad_plugin_abi_version == 48");
+    check(ver_fn != nullptr && ver_fn() == RAD_ABI_VERSION, "rad_plugin_abi_version == RAD_ABI_VERSION");
     check(claims_fn != nullptr, "rad_arch_claims");
     if (claims_fn) {
         int n = 0;

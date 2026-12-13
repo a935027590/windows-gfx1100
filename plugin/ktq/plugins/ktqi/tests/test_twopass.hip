@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
 // test_twopass.hip -- the two-pass prefill's device test (ktqi_a8.h): both rows through the plugin ABI (layout /
 // relayout hooks, scratch hook, launch), the planes they leave in the op's scratch read back and compared with the C
 // reference (tests/ktqi_twopass_ref.c) byte for byte, then the GEMMs against references. Usage:
@@ -63,6 +65,7 @@ static void* PH = nullptr;
 static const RadKernelInfo *RF = nullptr, *RA = nullptr;   // ktqi_gemm_nt, ktqi_gemm_nt_a8
 static const RadPluginInfo* INFO = nullptr;
 static void (*PIN)(int, int64_t) = nullptr;   // the plugin's ktqi_test_pin (ktqi_pin.h)
+static void (*FREED)(const void*, int64_t) = nullptr;   // rad_plugin_freed: recycles per-output KS/A8 counter slots
 static int64_t PINS[KTQI_PIN_N] = {};        // what this test pinned, for the arena it expects
 static void test_pin(int k, int64_t v) { PINS[k] = v; PIN(k, v); }
 
@@ -82,6 +85,7 @@ static void open_plugin(const char* path) {
     if (!RF || !RA) { std::fprintf(stderr, "%s: rows ktqi_gemm_nt and ktqi_gemm_nt_a8 wanted\n", path); std::exit(2); }
     PIN = (void (*)(int, int64_t))dlsym(PH, "ktqi_test_pin");
     if (!PIN) { std::fprintf(stderr, "%s: no ktqi_test_pin\n", path); std::exit(2); }
+    FREED = (void (*)(const void*, int64_t))dlsym(PH, "rad_plugin_freed");
 }
 
 // ============================================================================= a weight, stored through the hooks
@@ -230,6 +234,7 @@ static Out launch(const RadKernelInfo* row, const Params& pa, const Weight& w, c
         o.scratch.resize((size_t)o.scratch_bytes);
         HIPCHECK(hipMemcpy(o.scratch.data(), sc, (size_t)o.scratch_bytes, hipMemcpyDeviceToHost));
     }
+    if (FREED) FREED(dy, (int64_t)yb);
     dfree(dy); dfree(sc);
     return o;
 }

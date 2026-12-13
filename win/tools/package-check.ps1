@@ -186,7 +186,7 @@ if ($lack.Count -eq 0) {
   $probe = Invoke-Minimal $python @('-E', '-s', '-B', '-c', 'import ctypes,http.server,sqlite3,ssl; print("private runtime ready")')
   Result ($probe.code -eq 0 -and $probe.out -match 'private runtime ready') "private Python imports its standard library and DLLs ($($probe.out.Trim()))"
   $bench = Invoke-Minimal $python @('-I', '-B', '-c', 'import betterbench,numpy; numpy.linalg.svd(numpy.eye(2)); print(betterbench.__version__, numpy.__version__)')
-  Result ($bench.code -eq 0 -and $bench.out -match '0\.6\.1\s+2\.5\.5') "bundled BetterBench and NumPy import under private Python ($($bench.out.Trim()))"
+  Result ($bench.code -eq 0 -and $bench.out -match '26\.12\.1\.1\s+2\.5\.5') "bundled BetterBench and NumPy import under private Python ($($bench.out.Trim()))"
 }
 $manifest = Join-Path $root 'MANIFEST.json'
 if (Test-Path -LiteralPath $manifest) {

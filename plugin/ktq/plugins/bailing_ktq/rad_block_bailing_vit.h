@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance arch/bailing_hybrid and kernels/libr4d (v2.9.0), modified for KTQ.
 /* rad_block_bailing_vit.h -- LingSante-3.1-air-VL vision tower (`qwen3_moe_vit` + `linear_proj`).
  *
  * When `vision_config.disable_merger_proj` is true (LingSante-3.1-air-VL), the checkpoint omits

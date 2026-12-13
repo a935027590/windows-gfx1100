@@ -257,7 +257,7 @@ try {
   pass("help-glossary", "Help opens DASHBOARD.md at Glossary");
 
   // 8. A load in progress shows the engine's phase and bytes, and no red error.
-  const loading = `(s) => ({ ...s, stage: "loading", ready: false, message: "Starting Radiance. Chat opens when the model is ready.",
+  const loading = `(s) => ({ ...s, stage: "loading", ready: false, message: "Starting the model. Chat opens when it is ready.",
     load_elapsed: 75, load_progress: { phase: "reading", read_bytes: ${GIB}, total_bytes: ${3 * GIB} } })`;
   await open({ "/api/status": loading }, "#running-model");
   await wait(() => visible("#load-progress"), "load progress");
@@ -273,11 +273,11 @@ try {
   pass("load-progress", load.detail);
 
   // 9. A failed load names its cause and a next step.
-  const failed = `(s) => ({ ...s, stage: "failed", ready: false, message: "Radiance exited. See the server log.",
+  const failed = `(s) => ({ ...s, stage: "failed", ready: false, message: "The server exited. See the server log.",
     cause: { cause: "vram", summary: "The model didn't fit in GPU memory.", next: "Choose a smaller model or a shorter context.", line: "hipErrorOutOfMemory" } })`;
   await open({ "/api/status": failed }, "#running-model");
-  const cause = await wait(async () => { const t = await text("#launch-message"); return /couldn't load/.test(t) && t; }, "failure cause");
-  assert.equal(cause, "Radiance couldn't load the model. The model didn't fit in GPU memory. Choose a smaller model or a shorter context. The startup log below has the details.");
+  const cause = await wait(async () => { const t = await text("#launch-message"); return /^Loading failed/.test(t) && t; }, "failure cause");
+  assert.equal(cause, "Loading failed. The model didn't fit in GPU memory. Choose a smaller model or a shorter context. The startup log below has the details.");
   assert(await evalPage($("#launch-message") + ".classList.contains('error')"));
   assert(!(await visible("#load-progress")));
   pass("load-failure-cause", "vram cause and next step");

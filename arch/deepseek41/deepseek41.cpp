@@ -2340,9 +2340,14 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
             if (!m.layers[i + 1].ar_pcn_a) continue;
             m.layers[i].moe.ar_out = true;
             m.layers[i].moe.ar_out_take = kArOutExact;
-            /* Off four ranks no shared rule hands the sum over (ar_exact_write_takes), so the
-             * block is told the step's own bound. */
-            if (m.g.world != 4) m.layers[i].moe.ar_out_rows = kArPcnMaxRows;
+            /* The block is told the fused form's own bound at every world. Brilliance (dsar4,
+             * 2026-12-13): this was set only off four ranks, on the view that ar_exact_write_takes
+             * hands the sum over at four. It does, but only up to ar_wide_write_rows (max-num-seqs
+             * x (1 + spec), 2 on the four-card profile), while the step issues ar_pcn_a up to
+             * kArPcnMaxRows. A step of 3..32 rows then had the block reduce x and ar_pcn_a reduce
+             * it again: every layer's delta four times over, and diffuse first tokens on short
+             * prompts. With the same bound on both sides exactly one of them reduces. */
+            m.layers[i].moe.ar_out_rows = kArPcnMaxRows;
         }
     }
     m.pcn_fin = post_collapse_norm(b, m, T, m.final_gain, m.act.x, m.h1, m.h0, m.pre_f, m.xcol,

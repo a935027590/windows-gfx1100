@@ -17,6 +17,10 @@
 # See inkling2-mini-iqr-v4-1card.yaml for the model file, its licence and the rest of the settings. A 32 GB card (Radeon AI
 # PRO R9700) uses inkling2-mini-iqr-v4-1card.
 #
+# Reasoning: effort "none" (below) still reasons before the answer, 290-760 tokens before a 150-word
+# explanation, and a client's token limit counts it. With max_tokens 400 such a request can return no
+# answer text (finish "length"); send max_tokens 2000 or more.
+#
 #   .\serve.ps1 inkling2-mini-iqr-v4-1card-16g -Advise      the plan only: what goes where; loads nothing
 #   .\serve.ps1 inkling2-mini-iqr-v4-1card-16g
 # brilliance-fetch: StillDeadcode/inkling-2-mini-iq4r-v4 main inkling-2-mini-iq4r-v4.rad

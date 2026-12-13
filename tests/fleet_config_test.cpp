@@ -801,6 +801,33 @@ TEST(the_launchers_draft_off_clears_coupled_and_prompt_lookup_settings) {
     CHECK(!all_models.models[1].cfg.given.count("--spec-ngram-min"));
 }
 
+/* Brilliance (plugload-2612): serve.ps1 hands radiance a Looper adapter it found in the model folder or
+ * fetched, when the profile's looper-adapter: path is not there. It replaces only the file's own key. */
+TEST(the_launchers_adapter_replaces_the_looper_adapter_the_model_sets) {
+    const std::string yaml =
+        "models:\n  a:\n    model: /m/a.rad\n    plugin-options:\n      qwen4exp_fp8:\n"
+        "        looper-mode: hc-cascade\n        looper-adapter: D:/models/hf/x/y/ad.safetensors\n"
+        "  b:\n    model: /m/b.rad\n";
+    fleet::FleetConfig fc;
+    setenv("BRILLIANCE_MODEL_ADAPTER", "a=C:/store/x/y/ad.safetensors", 1);
+    const int st = yload(yaml, &fc);
+    REQUIRE_EQ(st, RAD_OK);
+    REQUIRE_EQ(fc.models.size(), 2u);
+    const auto& opts = fc.models[0].cfg.plugin_options.at("qwen4exp_fp8");
+    CHECK_EQ(opts.at("looper-adapter").value, "C:/store/x/y/ad.safetensors");
+    CHECK_EQ(opts.at("looper-adapter").path, "BRILLIANCE_MODEL_ADAPTER");
+    CHECK_EQ(opts.at("looper-mode").value, "hc-cascade");
+    CHECK(fc.models[1].cfg.plugin_options.empty());
+
+    /* A model with no looper-adapter: is refused, not given one; 'off' is refused too. */
+    fleet::FleetConfig none, off;
+    setenv("BRILLIANCE_MODEL_ADAPTER", "b=C:/store/x/y/ad.safetensors", 1);
+    CHECK(yload(yaml, &none) != RAD_OK);
+    setenv("BRILLIANCE_MODEL_ADAPTER", "a=off", 1);
+    CHECK(yload(yaml, &off) != RAD_OK);
+    unsetenv("BRILLIANCE_MODEL_ADAPTER");
+}
+
 TEST(the_listener_defaults_to_loopback_and_keeps_an_explicit_host) {
     ServerEnv none(nullptr, nullptr, nullptr);
     fleet::FleetConfig defaulted;

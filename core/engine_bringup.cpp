@@ -1815,7 +1815,7 @@ RadBuildCtx Engine::build_ctx(int rank, int64_t max_tok) const {
     bc.gen_max_pixels = cfg_.image_gen_max_pixels;
     bc.gen_max_refs   = cfg_.image_gen_max_refs;
     bc.state_dtype = cfg_.state_cache_dtype == "f16" ? RAD_F16 : 0;
-    bc.draft_coupling = cfg_.draft_coupling ? 1 : 0;
+    bc.draft_coupling = (cfg_.draft_coupling && !pipe_is_first_stage()) ? 1 : 0;  // PP2XTP2: hugypufy
     bc.tp_wire_min_bytes = cfg_.tp_wire_min_kb * 1024;
     bc.expert_file_tier = cfg_.weights_disk_tier ? 1 : 0;
     bc.scope      = "";
@@ -3126,6 +3126,7 @@ int Engine::plan() {
     std::vector<VramFacts> facts;
     {
         facts.reserve(ranks_.size());
+        vram_hidden_.assign(ranks_.size(), 0);
         late_step_bytes_ = late_lazy_bytes_ = 0;
         /* Brilliance: every other process's use of each card, read beside the budget's own reading
          * of it (mem/vram_others.h). The budget counts it as already held; the line names who holds
@@ -3196,6 +3197,21 @@ int Engine::plan() {
             f.queue_scratch = rad_dev_resident_scratch_bytes(&props);
             f.capacity = props.vram_bytes;
             f.free     = props.vram_free;
+            /* Brilliance (issue #22): where Windows' counters show the card's free reading left
+             * other processes out (a card that drives the display), the budget counts what they
+             * hold as already held too (mem/vram_others.h, vram_held_call). */
+            {
+                const size_t ri = facts.size();
+                const VramHeldCall held = vram_held_call(
+                    props.vram_bytes, props.vram_free,
+                    ri < vram_others_read_.size() ? vram_others_read_[ri] : VramHolders{});
+                f.others_hidden = held.hidden;
+                f.free = std::max<int64_t>(props.vram_free - held.hidden, 0);
+                if (vram_hidden_.size() <= ri) vram_hidden_.resize(ri + 1, 0);
+                vram_hidden_[ri] = held.hidden;
+                if (!held.why.empty())
+                    RAD_INFO("device: card %d already held: %s", r->device, held.why.c_str());
+            }
             /* Unified memory: the pinned host pool is the same RAM as the card, so the
              * budget charges it against the one ledger. */
             f.unified     = props.unified != 0;
@@ -3463,7 +3479,9 @@ int Engine::plan() {
             cfg_.vram_claim = grant;
             for (size_t i = 0; i < facts.size(); ++i) {
                 RadDeviceProps props{};
-                if (rad_dev_props(ranks_[i]->device, &props) >= 0) facts[i].free = props.vram_free;
+                if (rad_dev_props(ranks_[i]->device, &props) >= 0)
+                    facts[i].free = std::max<int64_t>(
+                        props.vram_free - (i < vram_hidden_.size() ? vram_hidden_[i] : 0), 0);
             }
             decide("vram claim", humanb(grant),
                    fmt("granted by the fleet: needs %s, could use %s", humanb(ask.need).c_str(),
@@ -4579,17 +4597,31 @@ int Engine::start() {
         }
     }
 
+    /* Brilliance (issue #22): a start that runs out of VRAM on cards other processes use names
+     * them and what to do, beside the failing allocation's own message. */
+    auto others_on_nomem = [&](int st) {
+        if (st != RAD_E_NOMEM || vram_others_read_.empty()) return st;
+        std::vector<int> cards;
+        std::vector<std::string> bdfs;
+        for (auto& rr : ranks_) {
+            cards.push_back(rr->device);
+            bdfs.push_back(dev_pci_address(rr->device));
+        }
+        const std::string hint = vram_others_nomem_hint(cards, bdfs, vram_others_read_);
+        if (!hint.empty()) RAD_ERR("%s", hint.c_str());
+        return st;
+    };
     {
         const uint64_t t = rad_mono_ns();
         const int ps = plan();
         /* Brilliance (ppc6): a --plan-only start leaves the advisor its figures, admitted or not. */
         if (cfg_.plan_only) plan_figures_write(ps);
-        RAD_TRY(ps);
+        RAD_TRY(others_on_nomem(ps));
         phase_done("plan", t);
     }
     bringup.unlock();
-    { const uint64_t t = rad_mono_ns(); RAD_TRY(load_weights()); phase_done("weights", t); }
-    { const uint64_t t = rad_mono_ns(); RAD_TRY(configure_kv()); phase_done("kv", t); }
+    { const uint64_t t = rad_mono_ns(); RAD_TRY(others_on_nomem(load_weights())); phase_done("weights", t); }
+    { const uint64_t t = rad_mono_ns(); RAD_TRY(others_on_nomem(configure_kv())); phase_done("kv", t); }
     /* B-03: the per-rank context init, the stagers, the lending and step_state_init below. */
     const uint64_t t_ctx = rad_mono_ns();
 
@@ -5092,7 +5124,16 @@ int Engine::start() {
          * the step staging; the KV tiers' staging and a second lane are built on first use. */
         const int64_t late = late_step_bytes_ + late_lazy_bytes_;
         const int64_t want = headroom + late;
-        const int64_t got  = props.vram_free;
+        /* Brilliance (issue #22): on a card whose free reading did not show other processes at the
+         * budget read, it still does not: take what they hold beyond it now, read again, off it. */
+        int64_t hidden_now = 0;
+        if (ri < vram_hidden_.size() && vram_hidden_[ri] > 0) {
+            hidden_now = vram_held_call(props.vram_bytes, props.vram_free, others(ri, true)).hidden;
+            RAD_INFO("card %d: other processes hold %s beyond its free reading now (%s at the budget "
+                     "read); the check below takes it off the free figure",
+                     r->device, humanb(hidden_now).c_str(), humanb(vram_hidden_[ri]).c_str());
+        }
+        const int64_t got  = std::max<int64_t>(props.vram_free - hidden_now, 0);
         const int64_t room = got - late;
         const std::string asked =
             late > 0 ? fmt("%s (the %s %s and %s kept for the step staging and "

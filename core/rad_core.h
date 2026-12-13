@@ -1806,6 +1806,11 @@ struct Config {
     /* The head's own rounds when --draft-suffix raised `n_spec` (the verify window) past them; 0 =
      * `n_spec` (set by the engine, not a flag). */
     int         n_spec_head = 0;
+    /* Set by the engine on pipeline stage 0 when stage 1 owns a draft head and relays its
+     * proposals over PipeTokens: keeps stage 0 from enabling the prompt-lookup-only verify gate
+     * (`lookup_gate_on_`), which would disagree with stage 1 and disable the batch split.
+     * PP2XTP2 (hugypufy). */
+    bool        pipe_remote_drafter = false;
 
     /* ---------------- KL DIVERGENCE AGAINST A REFERENCE (core/kld.h) ----------------
      *

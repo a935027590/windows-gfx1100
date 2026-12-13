@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
 // ktqi_moe_host_test.cpp -- the routed-expert ops' host reference (moe_ref.c) against an independent computation and
 // its own invariants. No device.
 //   A  the reference vs the weight decoded whole by the oracle (ktqi_decode_rows: diag(svh) H What H diag(suh)) applied
@@ -88,16 +90,27 @@ static void test_invariants(int m) {
     if (ref_pair(c, false, false, &h1, &y1) != RAD_OK) { fail("B: h_rot refused"); return; }
     if (y1 != y0) fail("B: the h_rot = 1 pair's y != the h_rot = 0 pair's");
     if (h1 == h0) fail("B: h_rot did not move gate_up's output (control)");
-    /* the zero rule, and every owned row written */
+    /* the zero / untouched rule, and every owned row written */
     const int64_t T = c.rt.T;
     long zbad = 0, wbad = 0, zrows = 0;
     for (int64_t i = 0; i < T; ++i) {
-        const bool zero = i < c.rt.off[0] || i >= c.rt.off[ne] || c.rt.sorted[i] < 0;
-        zrows += zero;
-        for (int64_t n = 0; n < W; ++n) (zero ? zbad : wbad) += zero ? h0[(size_t)(i * W + n)] != 0 : h0[(size_t)(i * W + n)] == 0x7E00;
-        for (int64_t n = 0; n < D; ++n) (zero ? zbad : wbad) += zero ? y0[(size_t)(i * D + n)] != 0 : y0[(size_t)(i * D + n)] == 0x7FC0;
+        const bool untouched = i < c.rt.off[0];
+        const bool zero = !untouched && (i >= c.rt.off[ne] || c.rt.sorted[i] < 0);
+        zrows += untouched || zero;
+        for (int64_t n = 0; n < W; ++n) {
+            const uint16_t v = h0[(size_t)(i * W + n)];
+            if (untouched) zbad += v != 0x7E00;
+            else if (zero) zbad += v != 0;
+            else wbad += v == 0x7E00;
+        }
+        for (int64_t n = 0; n < D; ++n) {
+            const uint16_t v = y0[(size_t)(i * D + n)];
+            if (untouched) zbad += v != 0x7FC0;
+            else if (zero) zbad += v != 0;
+            else wbad += v == 0x7FC0;
+        }
     }
-    if (zbad || wbad || zrows < 4) fail("B: the zero rule (rows no expert owns zero, the rest written)");
+    if (zbad || wbad || zrows < 4) fail("B: the zero / untouched rule");
 }
 
 static void test_refusals() {
@@ -235,7 +248,7 @@ static void test_m_axis(int m) {
 }
 
 // E  the clip of the gated product (`limit`, the shared stock schema). The gate is clipped above and the up side on both
-//    sides BEFORE the activation, as `swiglu_clamped` does (docs/OPS.md:267-270, libref/ref_glm.cpp:157-175). One case
+//    sides BEFORE the activation, as `swiglu_clamped` does (radiance:docs/OPS.md:267-270, libref/ref_glm.cpp:157-175). One case
 //    a rate runs twice: without the key, and with a limit; the key at 0 must give the first run's bits. The limit is
 //    half the largest |gate| the oracle measured in that case, so the clip bites in every case: measured here
 //    max |gate| is 56.4 at rate 4 and 47.8 at rate 2.5 (the printed line carries the number), so Hy4's own value of 10
@@ -371,9 +384,16 @@ static void test_families() {
             }
         }
         for (int64_t i = 0; i < T; ++i) {
-            const bool zero = i < c.rt.off[0] || i >= c.rt.off[f.ne] || c.rt.sorted[i] < 0;
-            for (int64_t n = 0; n < f.W; ++n) zbad += zero && h[(size_t)(i * f.W + n)] != 0;
-            for (int64_t n = 0; n < D; ++n) zbad += zero && y[(size_t)(i * D + n)] != 0;
+            const bool untouched = i < c.rt.off[0];
+            const bool zero = !untouched && (i >= c.rt.off[f.ne] || c.rt.sorted[i] < 0);
+            for (int64_t n = 0; n < f.W; ++n) {
+                zbad += untouched && h[(size_t)(i * f.W + n)] != 0x7E00;
+                zbad += zero && h[(size_t)(i * f.W + n)] != 0;
+            }
+            for (int64_t n = 0; n < D; ++n) {
+                zbad += untouched && y[(size_t)(i * D + n)] != 0x7FC0;
+                zbad += zero && y[(size_t)(i * D + n)] != 0;
+            }
         }
         char s[160];
         char lmbuf[16];
@@ -458,9 +478,20 @@ static void test_invariants_up(int m) {
     const int64_t T = c.rt.T;
     long zbad = 0, wbad = 0;
     for (int64_t i = 0; i < T; ++i) {
-        const bool zero = i < c.rt.off[0] || i >= c.rt.off[ne] || c.rt.sorted[i] < 0;
-        for (int64_t n = 0; n < W; ++n) (zero ? zbad : wbad) += zero ? h0[(size_t)(i * W + n)] != 0 : h0[(size_t)(i * W + n)] == 0x7E00;
-        for (int64_t n = 0; n < D; ++n) (zero ? zbad : wbad) += zero ? y0[(size_t)(i * D + n)] != 0 : y0[(size_t)(i * D + n)] == 0x7FC0;
+        const bool untouched = i < c.rt.off[0];
+        const bool zero = !untouched && (i >= c.rt.off[ne] || c.rt.sorted[i] < 0);
+        for (int64_t n = 0; n < W; ++n) {
+            const uint16_t v = h0[(size_t)(i * W + n)];
+            if (untouched) zbad += v != 0x7E00;
+            else if (zero) zbad += v != 0;
+            else wbad += v == 0x7E00;
+        }
+        for (int64_t n = 0; n < D; ++n) {
+            const uint16_t v = y0[(size_t)(i * D + n)];
+            if (untouched) zbad += v != 0x7FC0;
+            else if (zero) zbad += v != 0;
+            else wbad += v == 0x7FC0;
+        }
     }
     if (zbad || wbad) fail("H inv: zero rule violated");
 }
@@ -501,6 +532,99 @@ static void test_refusals_up() {
     }
 }
 
+static void test_cohorts() {
+    RNG = 0xC040875Aull;
+    const int64_t W = 128, D = 256, ne0 = 4, ne1 = 4, ne = ne0 + ne1, k = 3, ntok = 6;
+    const int m0 = 64, m1 = 40;
+    const Routing rt = make_routing(ntok, k, ne, 1, 0, 24, 3);
+    Case c0{}, c1{};
+    c0.m = m0; c0.W = W; c0.D = D; c0.a_bf16 = true; ktqi_rate_str(m0, c0.rate);
+    c1.m = m1; c1.W = W; c1.D = D; c1.a_bf16 = true; ktqi_rate_str(m1, c1.rate);
+    c0.rt = rt; c0.rt.n_expert = ne0; c0.rt.off.assign(rt.off.begin(), rt.off.begin() + ne0 + 1);
+    c1.rt = rt; c1.rt.n_expert = ne1; c1.rt.off.assign(rt.off.begin() + ne0, rt.off.begin() + ne + 1);
+    c0.a.resize((size_t)(ntok * D));
+    for (uint16_t& x : c0.a) x = f2bf(rndn());
+    c1.a = c0.a;
+    const float gs = 12.f / std::sqrt((float)D), ds = 12.f / std::sqrt((float)W);
+    for (int64_t e = 0; e < ne0; ++e) {
+        c0.gu.push_back(make_expert(m0, 2 * W, D, true, gs));
+        c0.dn.push_back(make_expert(m0, D, W, false, ds));
+    }
+    for (int64_t e = 0; e < ne1; ++e) {
+        c1.gu.push_back(make_expert(m1, 2 * W, D, true, gs));
+        c1.dn.push_back(make_expert(m1, D, W, false, ds));
+    }
+    auto run_two = [&](int h_rot, std::vector<uint16_t>* h, std::vector<uint16_t>* y) -> int {
+        const int64_t T = rt.T;
+        h->assign((size_t)(T * W), 0x7E00);
+        y->assign((size_t)(T * D), 0x7FC0);
+        c0.h_rot = h_rot; c1.h_rot = h_rot;
+        const RadTensor tx = mat_t((void*)c0.a.data(), RAD_BF16, ntok, D);
+        const RadTensor th = mat_t(h->data(), RAD_F16, T, W);
+        const RadTensor ty = mat_t(y->data(), RAD_BF16, T, D);
+        HostOp gu0, gu1, dn0, dn1;
+        build_op(c0, KTQI_MOE_GATE_UP, false, false, tx, th, &gu0);
+        build_op(c1, KTQI_MOE_GATE_UP, false, false, tx, th, &gu1);
+        build_op(c0, KTQI_MOE_DOWN, false, false, th, ty, &dn0);
+        build_op(c1, KTQI_MOE_DOWN, false, false, th, ty, &dn1);
+        for (std::pair<HostOp*, int> step : { std::make_pair(&gu0, KTQI_MOE_GATE_UP),
+                                              std::make_pair(&gu1, KTQI_MOE_GATE_UP),
+                                              std::make_pair(&dn0, KTQI_MOE_DOWN),
+                                              std::make_pair(&dn1, KTQI_MOE_DOWN) }) {
+            RadArgs a = args_of(*step.first);
+            const int rc = ktqi_moe_ref_launch(&a, step.second);
+            if (rc != RAD_OK) return rc;
+        }
+        return RAD_OK;
+    };
+    std::vector<uint16_t> h0, y0, h1, y1;
+    if (run_two(0, &h0, &y0) != RAD_OK) { fail("J: two-cohort h_rot=0 failed"); return; }
+    if (run_two(1, &h1, &y1) != RAD_OK) { fail("J: two-cohort h_rot=1 failed"); return; }
+    if (y1 != y0 || h1 == h0) fail("J: two-cohort h_rot=1 pair y != h_rot=0 pair y");
+    double eh = 0, mh = 0, ey = 0, my = 0;
+    long zbad = 0;
+    for (int64_t e = 0; e < ne; ++e) {
+        if (rt.off[(size_t)(e + 1)] == rt.off[(size_t)e]) continue;
+        const bool second = e >= ne0;
+        const int em = second ? m1 : m0;
+        const Expert& eg = second ? c1.gu[(size_t)(e - ne0)] : c0.gu[(size_t)e];
+        const Expert& ed = second ? c1.dn[(size_t)(e - ne0)] : c0.dn[(size_t)e];
+        const std::vector<float> G = full_weight(eg, em, 2 * W, D, true);
+        const std::vector<float> Dn = full_weight(ed, em, D, W, false);
+        for (int64_t i = rt.off[(size_t)e]; i < rt.off[(size_t)(e + 1)]; ++i) {
+            if (rt.sorted[(size_t)i] < 0) continue;
+            const uint16_t* a = &c0.a[(size_t)(rt.sorted[(size_t)i] / k * D)];
+            for (int64_t n = 0; n < W; ++n) {
+                double g = 0, u = 0;
+                for (int64_t kk = 0; kk < D; ++kk) {
+                    const double x = bf2f(a[kk]);
+                    g += (double)G[(size_t)(n * D + kk)] * x;
+                    u += (double)G[(size_t)((W + n) * D + kk)] * x;
+                }
+                const double want = (g / (1.0 + std::exp(-g))) * u;
+                const double got = h2f(h0[(size_t)(i * W + n)]);
+                eh = std::max(eh, std::fabs(want - got)); mh = std::max(mh, std::fabs(got));
+            }
+            for (int64_t n = 0; n < D; ++n) {
+                double s = 0;
+                for (int64_t kk = 0; kk < W; ++kk)
+                    s += (double)Dn[(size_t)(n * W + kk)] * h2f(h0[(size_t)(i * W + kk)]);
+                const double got = bf2f(y0[(size_t)(i * D + n)]);
+                ey = std::max(ey, std::fabs(s - got)); my = std::max(my, std::fabs(got));
+            }
+        }
+    }
+    for (int64_t i = 0; i < rt.T; ++i) {
+        const bool zero = i >= rt.off[(size_t)ne] || rt.sorted[(size_t)i] < 0;
+        for (int64_t n = 0; n < W; ++n) zbad += zero && h0[(size_t)(i * W + n)] != 0;
+        for (int64_t n = 0; n < D; ++n) zbad += zero && y0[(size_t)(i * D + n)] != 0;
+    }
+    if (zbad || !(eh <= mh / 64) || !(ey <= my / 64) || mh == 0 || my == 0 || c1.rt.off[0] <= 0)
+        fail("J: two-cohort sequential reference mismatch or overwrote earlier cohort rows");
+    std::printf("J cohorts: 2-rate sequential (m=64 + m=40, off[4]=%d): h err %.3g of %.3g, y err %.3g of %.3g\n",
+                c1.rt.off[0], eh, mh, ey, my);
+}
+
 int main() {
     double worst[2] = {0, 0};
     const int rates[] = {32, 48, 64, 80, 96, 40, 66, 8, 122};   /* K 2, 3, 4, 5, 6, 2.5, 4.125, 0.5, 7.625 */
@@ -534,6 +658,7 @@ int main() {
     test_refusals_up();
     std::printf("H moe_ktq_up: %d cases + 3 Nemotron-H family shapes, max |err| / max |ref|: h %.3g, y %.3g (bound 1/64)\n",
                 nu, up_worst[0], up_worst[1]);
+    test_cohorts();
     std::printf(FAILS ? "FAIL (%d)\n" : "PASS\n", FAILS);
     return FAILS ? 1 : 0;
 }

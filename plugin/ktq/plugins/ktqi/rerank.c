@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* rerank.c -- ktqi_rerank's host side (include/ktqi_rerank.h): the operand checks, the argument block, the shape
  * hook. The weight planes are ktqi_dense's at ktqi_dense's operand positions, so its layout hooks serve this row
  * unchanged (rows.c): the same tags, one stored copy of the head. */
@@ -53,11 +56,11 @@ int ktqi_rerank_shape(const RadParam* p, int n_p, int operand, RadOpdDesc* out) 
 /* [rows, width] with unit last stride: the row pitch, or -1 */
 static int64_t pitch2(const RadTensor* t, int64_t rows, int64_t width) {
     int64_t w = 1;
-    if (!t || t->rank < 1 || t->stride[t->rank - 1] != 1) return -1;
+    if (!t || t->rank < 1 || t->rank > 3 || t->stride[t->rank - 1] != 1) return -1;
     for (uint32_t r = 1; r < t->rank; ++r) w *= t->shape[r];
     if (t->rank == 1) return t->shape[0] >= rows * width ? width : -1;
     if (t->rank == 3 && t->stride[1] != t->shape[2]) return -1;
-    if (t->shape[0] < rows || w != width) return -1;
+    if (t->shape[0] < rows || w != width || t->stride[0] < width) return -1;
     return t->stride[0];
 }
 
@@ -73,20 +76,26 @@ static int fill(const RadArgs* a, KtqiRerankCall* c) {
     const RadTensor *va = rad_arg_in(a, KTQI_RR_VAL);
     const RadTensor *pr = a->n_t > KTQI_RR_PAIRS ? rad_arg_in(a, KTQI_RR_PAIRS) : 0;
     if (!x || !tr || !su || !sv || !in || !ix || !va) return RAD_E_INVAL;
+    if (!x->data || !tr->data || !su->data || !sv->data || !in->data || !ix->data || !va->data)
+        return RAD_E_INVAL;
     if (x->dtype != RAD_BF16 && x->dtype != RAD_F16) return RAD_E_DTYPE;
     if (in->dtype != RAD_I32 || ix->dtype != RAD_I32 || va->dtype != RAD_F32) return RAD_E_DTYPE;
     if (su->dtype != RAD_F16 || sv->dtype != RAD_F16) return RAD_E_DTYPE;
+    if (!rad_tensor_is_contiguous(tr) || !rad_tensor_is_contiguous(su) || !rad_tensor_is_contiguous(sv))
+        return RAD_E_STRIDE;
     if (rad_tensor_numel(su) != g.K || rad_tensor_numel(sv) != g.N) return RAD_E_SHAPE;
     /* the record as ktqi_dense's layout hook stored it (KTQI_DT_TILES_R16: rows in R16 order) */
     if ((tr->dtype != KTQI_DT_TILES && tr->dtype != KTQI_DT_TILES_R16) || tr->rank != 2 || tr->shape[0] != g.N / 16 ||
         tr->shape[1] != ktqi_row_words(g.K, g.m))
         return RAD_E_SHAPE;
+    if ((g.N / 16) * ktqi_row_words(g.K, g.m) * 4 >= ((int64_t)1 << 31)) return RAD_E_UNSUPPORTED;
     /* rows come from the operand (M is a band's ceiling) */
     const int64_t M = x->shape[0];
     if (M < 0 || M > Mx) return RAD_E_SHAPE;
     const int64_t xp = pitch2(x, M, g.K), ip = pitch2(in, M, R), dp = pitch2(ix, M, R), vp = pitch2(va, M, R);
     if (xp < 0 || ip < 0 || dp < 0 || vp < 0) return RAD_E_STRIDE;
     if (pr) {
+        if (!pr->data) return RAD_E_INVAL;
         if (pr->dtype != RAD_F32 || rad_tensor_numel(pr) < M * R * 2) return RAD_E_SHAPE;
         if (!rad_tensor_is_contiguous(pr)) return RAD_E_STRIDE;   /* [M, R, 2] packed, as row_topk writes it */
     }

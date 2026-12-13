@@ -65,7 +65,7 @@ function extensionList(parent, extensions) {
 function displayBinding(parent, binding, cronPreview) {
   const info = element(parent, "dl");
   for (const [name, value] of [
-    ["Provider", binding.external ? binding.provider_label || binding.provider : "Local Radiance"],
+    ["Provider", binding.external ? binding.provider_label || binding.provider : "Brilliance (local)"],
     ["Model", binding.model],
     ["Working folder", binding.workspace],
   ]) {

@@ -13,7 +13,8 @@ from unittest.mock import patch
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 from gate_check_lib import run_checks
-from package_audit import COMGR_LICENCE, HIP_DLLS, INDEX, MODELS, THIRD, Report, check_internal, check_licences
+from package_audit import (COMGR_LICENCE, HIP_DLLS, INDEX, MODELS, THIRD, Report, check_internal, check_licences,
+                           check_plugins)
 
 SCOPE = "win/tools/profile-scope.json"
 PROFILE = "win/profiles/tiny.yaml"
@@ -310,6 +311,56 @@ class NativePathAuditTest(unittest.TestCase):
         self.assertEqual(len(approved.warnings), 1)  # The similar expression still warns.
         self.assertNotIn("accepted vendor pattern", "\n".join(other_path.notes + changed.notes))
         self.assertTrue(other_path.warnings and changed.warnings)
+
+
+
+class PluginAuditTest(unittest.TestCase):
+    """check_plugins (plugload-2612): every plugin a shipped profile needs is in a GPU package."""
+
+    def package(self, drop=()):
+        root = Path(tempfile.mkdtemp(dir=os.environ["RAD_TEST_TMPDIR"]))
+        files = ["share/radiance/kernels/libr4d.dll", "share/radiance/kernels/ktqi.dll",
+                 "share/radiance/kernels/libavx.dll", "share/radiance-ernie55/kernels/libr4d_ernie55.dll",
+                 "share/radiance/architectures/qwen4_ktq.dll", "share/radiance/architectures/bailing_ktq.dll",
+                 "share/radiance-looper/architectures/qwen4exp_fp8.dll", "share/radiance-looper/kernels/loopk.dll"]
+        for rel in files:
+            if rel not in drop:
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_bytes(b"MZ")
+        (root / "profiles/experimental").mkdir(parents=True)
+        (root / "profiles/ling.yaml").write_text("server:\n  kernels: libr4d,libavx,ktqi  # ranked\nmodels:\n  a:\n"
+                                                 "    model: x.rad\n", encoding="utf-8")
+        (root / "profiles/ernie.yaml").write_text("server:\n  kernels: libr4d_ernie55,libr4d\nmodels:\n  a:\n"
+                                                  "    model: x.rad\n", encoding="utf-8")
+        (root / "profiles/experimental/loop.yaml").write_text(
+            "models:\n  a:\n    model: x.rad\n    plugin-options:\n      qwen4exp_fp8:\n        looper-mode: hc-cascade\n",
+            encoding="utf-8")
+        rep = Report()
+        check_plugins(str(root), rep)
+        return rep
+
+    def test_complete_package(self):
+        rep = self.package()
+        self.assertEqual(rep.errors, [])
+        self.assertIn("ktqi", "\n".join(rep.notes))
+
+    def test_missing_kernel_plugin_names_the_profile(self):
+        rep = self.package(drop={"share/radiance/kernels/ktqi.dll"})
+        self.assertEqual(len(rep.errors), 1)
+        self.assertIn("profiles/ling.yaml names the kernel plugin ktqi", rep.errors[0])
+
+    def test_missing_plugin_home_and_architectures(self):
+        rep = self.package(drop={"share/radiance-ernie55/kernels/libr4d_ernie55.dll",
+                                 "share/radiance/architectures/bailing_ktq.dll",
+                                 "share/radiance-looper/kernels/loopk.dll"})
+        text = "\n".join(rep.errors)
+        self.assertIn("libr4d_ernie55", text)
+        self.assertIn("bailing_ktq.dll is missing", text)
+        self.assertIn("loopk.dll is missing", text)
+
+    def test_cpu_package_is_exempt(self):
+        rep = self.package(drop={"share/radiance/kernels/libr4d.dll", "share/radiance/kernels/ktqi.dll"})
+        self.assertEqual(rep.errors, [])
 
 
 if __name__ == "__main__":

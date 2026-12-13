@@ -66,6 +66,15 @@ per GPU). Brilliance reads it per card (`DXGI QueryVideoMemoryInfo`, non-local s
 adapter answers, uses WDDM's rule: `min(0.8 x RAM, max(RAM - 16 GiB, RAM / 2))`. On the test machine that is
 99.67 GiB per card. On a 192 GB machine it was 153 GiB.
 
+The figure DXGI states sits about 0.75 GiB under that rule: 99.67 against 100.42 GiB on the test
+machine (125.52 GiB usable), and 15.20 against 15.95 GiB on issue #23's PC (31.9 GiB usable, an
+RX 9070 XT). What a load may plan is that budget / cards - 2 GiB (`kPinMargin`, hipnative.cpp), less
+the 1 GiB `amdgpu_pin_cap` keeps for the load's staging windows (engine_bringup.cpp): about
+11.8-12.2 GiB at one card on a 32 GB PC (31.1-31.9 GiB usable). Everything a profile pins counts
+against it: the host pool plus the tables placed in it (token embedding, encoder towers), the prefix
+cache's host tier, the checkpoint slots and the host activation arenas. A `-16g` profile stays at
+least 0.75 GiB under the low end (pin23, `artifacts\pm\r2026-12\pin23\REPORT.md`).
+
 ### 3.2 How a pin is charged (measured 2026-11-30)
 
 The pinned-memory probe (`pin-probe-034`; reports in `artifacts\pm\results\2026-11-30-1437-pin-probe-034b.md`

@@ -30,7 +30,9 @@
 # drop it): the plugin then declares the stock program.
 #
 # The model file: davetha/Qwen4-35B-A3B-Radiance-IQ4R-V4-DFlash2 on Hugging Face (revision 7cec5d62),
-# qwen4-35b-a3b-iq4r-v4-df2.rad, 39.85 GiB. Point `model:` and `looper-adapter:` at where they are.
+# qwen4-35b-a3b-iq4r-v4-df2.rad, 39.85 GiB. Point `model:` at where it is.
+# The adapter (its brilliance-fetch-adapter line) is found by its repository in the model folder, or
+# fetched with the model (serve.ps1 -Fetch, or the Desktop's download review); no edit is needed.
 #
 # Loopback only and no key. To serve the local network: -Listen 0.0.0.0 -ApiKey env:NAME (or
 # -ApiKey off), and allow the port for the private network only.
@@ -59,3 +61,4 @@ models:
       qwen4exp_fp8:
         looper-mode: hc-cascade
         looper-adapter: D:/models/hf/0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B/hc_cascade_v40_qwen4_35b_fp32.safetensors
+        # brilliance-fetch-adapter: 0xBakeer/HC-Cascade-v4.0-Qwen4-35B-A3B 445767e42f985083fe0c93cc6f18ea0165af96de hc_cascade_v40_qwen4_35b_fp32.safetensors

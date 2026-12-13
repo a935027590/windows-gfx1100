@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ.
 // ktqi_nt_mad_frac.hip -- fractional-rate dense KTQ kernels (codebook mad).
 #include "ktqi_mad.hip.h"
 

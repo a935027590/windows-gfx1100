@@ -37,6 +37,21 @@ from the stock home.
 so in its startup lines. A profile without them runs exactly as before. The Desktop app starts
 servers through `serve.ps1`, so it lists and starts Looper profiles the same way.
 
+The adapter is a download of its own. Each Looper profile says where it comes from, inside the
+model's entry:
+
+```yaml
+        looper-adapter: D:/models/hf/alesha-pro/Looped-Qwen3.8-Flash-Next/ckpt_final.safetensors
+        # brilliance-fetch-adapter: alesha-pro/Looped-Qwen3.8-Flash-Next 6dd1db3e9e66ae80e29cfc816f604cc0960e0cec ckpt_final.safetensors
+```
+
+When the `looper-adapter:` path is not there, `serve.ps1` looks for the file by that repository in
+the model folders (`<folder>\<owner>\<repo>\<file>`: the download folder, the package's
+`user\models` and `models`, and the folder the model is in) and uses the copy it finds.
+`serve.ps1 <profile> -Fetch` downloads the adapter and its `.json` with the model, and the Desktop
+app's download review offers the adapter alone when the model is already on the PC. Found nowhere, a
+start stops and names the file. No profile edit is needed.
+
 | Profile | Cards | Mode |
 |---|---|---|
 | `qwen4-35b-1card-df2-hc-cascade` | 1 | `hc-cascade` |

@@ -175,6 +175,13 @@ if(RAD_PYTHON3)
            COMMAND ${RAD_PYTHON3} -I -B ${CMAKE_SOURCE_DIR}/win/tools/stop_log_check_test.py)
   set_tests_properties(stop_log_check_test PROPERTIES LABELS unit TIMEOUT 60
                        ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
+  # Date versions after 0.4.6 (win\tools\brl_version.py, set-version.py): the ordering (2026.12.13 above
+  # 0.4.6 and every 0.3.0-alpha.N), the ship-date rules and same-date refusal, update.ps1's
+  # Compare-UpdVersion giving the same order for every pair, and set-version.py on a copy of its files.
+  add_test(NAME brl_version_test
+           COMMAND ${RAD_PYTHON3} -I -B ${CMAKE_SOURCE_DIR}/win/tools/brl_version_test.py)
+  set_tests_properties(brl_version_test PROPERTIES LABELS unit TIMEOUT 120
+                       ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
 
   # win\tools\ab_bench.py's greedy probe and compare against a fake OpenAI server whose answer to a
   # long prompt changes when it is served from the prefix cache: the probe empties the cache and
@@ -237,11 +244,22 @@ if(RAD_PYTHON3)
   # hints against recorded Hub answers (its browser arm runs only with BRILLIANCE_COMPOSER_TEST_CHROME);
   # profile fit hints, load progress and plain-language load failures, and the new-user help in the page
   # (fit badges, the first-run card, glossary terms, Help; browser arm also needs the variable).
-  foreach(test dashboard_package_files_test dashboard_discover_test dashboard_qol_test)
+  # Profile and settings selection: fit hints for capped and unsized profiles, one profile per shared
+  # file, pipeline profiles, the GPU count, remembered load settings, Goose's default model.
+  # BetterBench: held scheduler admission, the direct path, results, and benchmark_cli's summary.json
+  # (the host hardware line from BetterBench 26.12, none from older ones) against a fake package.
+  foreach(test dashboard_package_files_test dashboard_discover_test dashboard_qol_test
+               dashboard_profile_settings_test dashboard_benchmarks_test)
     add_test(NAME ${test} COMMAND ${RAD_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/${test}.py)
     set_tests_properties(${test} PROPERTIES LABELS unit TIMEOUT 120
       ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
   endforeach()
+  # The Desktop's catalog, launch options, download review (a missing model, or only its Looper adapter,
+  # drafter, weight sidecar or chat template), its starts of serve.ps1 and its environment, against temporary
+  # packages. Named desktop_dashboard_test: the engine's own server test is dashboard_test (tests\).
+  add_test(NAME desktop_dashboard_test COMMAND ${RAD_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/dashboard_test.py)
+  set_tests_properties(desktop_dashboard_test PROPERTIES LABELS unit TIMEOUT 180
+    ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
 endif()
 
 # serve.ps1 -Update and the launch notice (win\libexec\update.ps1) against fake releases served from
@@ -263,6 +281,14 @@ add_test(NAME settings_test
                  -File "${CMAKE_CURRENT_SOURCE_DIR}/settings_test.ps1")
 set_tests_properties(settings_test PROPERTIES LABELS unit TIMEOUT 300
   ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
+# Issue #22: tools\validate-rdna4.ps1 and serve.ps1 -Setup read a card's PCI bus in any Windows
+# language (DEVPKEY_Device_BusNumber, else the location text: "PCI-Bus 3, ..." in German), and the
+# validation report's server-log excerpts keep the "E " lines a long startup report pushes out of
+# the tail. No card, no server.
+add_test(NAME rdna4_validate_test
+         COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+                 -File "${CMAKE_CURRENT_SOURCE_DIR}/rdna4_validate_test.ps1")
+set_tests_properties(rdna4_validate_test PROPERTIES LABELS unit TIMEOUT 120)
 
 # bin\rad-export.cmd in an unpacked package runs the rad-convert beside it with bin\ off PATH, and
 # returns rad-export's exit status. A stub rad-convert; no conversion. Skipped (77) with no Python.

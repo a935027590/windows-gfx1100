@@ -11,29 +11,39 @@
 #                                 for the desktop to grow. If this card also drives your monitors,
 #                                 close GPU-heavy apps; lower gpu-memory-mib if loading fails.
 #   placement: expert_tiered      the trunk, the drafter, the KV cache and as many routed experts as fit
-#   host-pool-mib: 10240          stay on the card; the rest of the routed experts sit in the pinned host
-#                                 pool. Decode reads those over the link, so it is slower than on a
-#                                 32 GB card; prefill streams them.
+#   host-pool-mib: 8960           stay on the card; the rest of the routed experts sit in an 8.75 GiB
+#                                 pinned host pool. Decode reads those over the link, so it is slower
+#                                 than on a 32 GB card; prefill streams them. Experts that fit in neither
+#                                 are read from the model file (Windows' file cache keeps the hot ones
+#                                 in RAM), which is slower still: that happens when the desktop holds
+#                                 more than about 1 GiB of the card (see "Memory" below).
 #   max-model-len 65536 x 2       two requests of up to 64K tokens each share an int8 KV cache (ten of
 #   kv-cache-dtype: i8            the 40 layers keep one, about 10 KiB a token; the rest are
 #                                 linear-attention layers with a fixed state per request).
 #   num-speculative-tokens: auto  DFlash2 at depth 7 with an adaptive window and prompt copies, as in
 #   draft-window: adaptive        qwen4-35b-1card-df2.
 #   draft-hybrid: on
-#   prefix-cache-mib: 1024        a 1 GiB prefix cache in host memory (2 GiB in the 32 GB profile).
-#   checkpoint-slots: 8           8 linear-state snapshots, each with DFlash2's window
-#   checkpoint-draft-window: true (32 in the 32 GB profile), to keep pinned host memory down.
+#   prefix-cache-mib: 0           no prefix cache in host memory (2 GiB in the 32 GB profile): a finished
+#                                 conversation's KV stays in VRAM until the cache needs the room, so a
+#                                 conversation resent after that is prefilled again.
+#   checkpoint-slots: 4           4 linear-state snapshots in all, each with DFlash2's window
+#   checkpoint-draft-window: true (32 in the 32 GB profile), so a conversation resumes from a recent
+#                                 snapshot, not from every earlier 2048-token point.
 #   vision-tower-placement: ram   the vision tower is pinned in host memory and read once a picture,
 #                                 which gives its VRAM to experts.
 #   ngram-placement: disk         the 19.07 GiB n-gram (PLE) table is read from the container's file
 #                                 mapping, a few rows a token.
 #
-# Memory: measured 2026-12-12 on a Radeon AI PRO R9700 held to 14 GiB by this file: it loaded, answered,
-# accepted drafts and stopped cleanly with the card's use peaking at 13.18 GiB. 7.45 GiB of routed experts
-# stayed on the card and 7.69 GiB went to the 10 GiB host pool, which leaves room for about 2 GiB more
-# when the desktop holds part of the card. The process pins 13.4 GiB of system RAM (the host pool, the
-# token embedding and vision tower beside it, the 1 GiB prefix cache and the checkpoints), so the PC needs
-# 32 GB of RAM or more, with that much free beyond Windows and its other programs.
+# Memory: measured 2026-12-13 on a Radeon AI PRO R9700 held to 14 GiB by this file: it loaded, answered
+# text and a picture, accepted drafts and stopped cleanly with the card's use peaking at 13.23 GiB.
+# 7.46 GiB of routed experts stayed on the card and 7.67 GiB went to the host pool, which leaves room for
+# about 1 GiB more when the desktop holds part of the card; past that, experts are read from the file.
+# The process pins 10.9 GiB of system RAM (the host pool, the token embedding and vision tower beside it,
+# and the checkpoints). Windows lets one process pin about half of RAM less 2.75 GiB, and a load keeps
+# 1 GiB of that for itself, so a PC with 32 GB (31.1-31.9 GiB usable) leaves 11.8-12.2 GiB; this file
+# stays 1 GiB under the low end. The PC needs 32 GB of RAM or more, with about 11 GiB free beyond
+# Windows and its other programs. With 48 GB or more, a larger host-pool-mib (up to 10240) and a
+# prefix-cache-mib keep more experts off the drive on a display card and cache returning conversations.
 #
 #   .\serve.ps1 qwen4-35b-1card-16g -Advise      the plan only: what goes where; loads nothing
 #   .\serve.ps1 qwen4-35b-1card-16g
@@ -65,9 +75,9 @@ models:
     max-model-len: 65536
     kv-cache-dtype: i8
     placement: expert_tiered
-    host-pool-mib: 10240
-    prefix-cache-mib: 1024
-    checkpoint-slots: 8
+    host-pool-mib: 8960
+    prefix-cache-mib: 0
+    checkpoint-slots: 4
     num-speculative-tokens: auto
     draft-window: adaptive
     draft-hybrid: on

@@ -27,6 +27,8 @@ constexpr WORD SystemArrowCursor = 32512;
 constexpr WORD BrillianceIcon = 101;
 constexpr int InitialWidthDip = 1120;
 constexpr int InitialHeightDip = 760;
+constexpr int MinWidthDip = 390;
+constexpr int MinHeightDip = 520;
 
 std::wstring instance_name(const fs::path& root) {
     auto path = root.native();
@@ -203,8 +205,10 @@ private:
             return 0;
         case WM_GETMINMAXINFO: {
             const auto size = reinterpret_cast<MINMAXINFO*>(lparam);
-            size->ptMinTrackSize.x = 390;
-            size->ptMinTrackSize.y = 520;
+            // The minimum is 390 x 520 DIPs, so the page keeps its narrow layout at any display scale.
+            const auto dpi = window_ ? GetDpiForWindow(window_) : 0;
+            size->ptMinTrackSize.x = MulDiv(MinWidthDip, dpi ? dpi : USER_DEFAULT_SCREEN_DPI, USER_DEFAULT_SCREEN_DPI);
+            size->ptMinTrackSize.y = MulDiv(MinHeightDip, dpi ? dpi : USER_DEFAULT_SCREEN_DPI, USER_DEFAULT_SCREEN_DPI);
             return 0;
         }
         case WM_SIZE:

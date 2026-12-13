@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqi_plan_tab.h -- the fractional and sub-1 rates' lane plans (ktqi_plan.h) as a table built at compile time, so
  * a kernel reads its lane's plan (four dwords) instead of computing it: RateFrac's run-time plan was ~1000 VALU a lane
  * (S() loops, % WORDS), paid once a wave, and wdec8 / T2's wdec run a wave per 1-4 tiles, so at K2.5 the plan

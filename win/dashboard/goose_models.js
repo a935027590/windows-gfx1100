@@ -5,7 +5,7 @@ const LOCAL = "brilliance-radiance";
 export function modelLabel(selection) {
   if (!selection?.model) return "";
   const { provider, model, effort } = selection;
-  return [provider === LOCAL ? "Local Radiance" : provider, model, effort === "off" ? "" : effort]
+  return [provider === LOCAL ? "Brilliance (local)" : provider, model, effort === "off" ? "" : effort]
     .filter(Boolean).join(" · ");
 }
 

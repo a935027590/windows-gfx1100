@@ -1,7 +1,8 @@
 # Brilliance's plugin projects
 
 How Brilliance keeps the plugin projects it takes from other repositories, how the engine finds and
-chooses plugins, and how to update a project from its upstream. Section 6 is the short guide for users.
+chooses plugins, and how to update a project from its upstream. Section 6 is the short guide for users;
+the package carries it as SUPPORT.md's "Plugins" section.
 
 **The rule:** keep each plugin project's plugins as separate plugins, with the upstream's names and
 layout, so a new upstream release can be taken in as a near drop-in. Shared libraries (libr4d,
@@ -69,7 +70,8 @@ that asks for it, so every other server loads exactly the stock plugins.
   `architectures\qwen4_ktq.dll` and `bailing_ktq.dll`.
 - **Taken and not taken.** `ktqi`, `qwen4_ktq` and `bailing_ktq` are taken. Upstream's other architecture
   plugins, its quantiser and its delta kernel libraries are not taken; `plugin/ktq/UPSTREAM.md` records what
-  was left out and why.
+  was left out and why. keptn's PP2xTP2 relay (`common/ktq_arch/rad_pipe_relay.h`, POSIX shared memory) is
+  built off on Windows (`KTQ_ENABLE_PP2XTP2=OFF`), so the KTQ plugins refuse `RADIANCE_PIPE_STAGE` there.
 - **Shared code, with reasons:**
   - `arch/common/rad_block_moe_q.h` serves KTQ routed experts in Brilliance's own architectures. It
     includes `plugin/ktq/common/ktqimport/include/ktqi_moe_abi.h` and

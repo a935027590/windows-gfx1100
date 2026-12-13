@@ -9,10 +9,13 @@ import re
 
 ERROR_LINE = re.compile(r"^\s*(?:E\s|\[?error\]?|fatal)|\b(?:error|errors|failed|fails|failure|cannot|can't|could not|"
                         r"refus\w*|stopped:|throw|exception|out of memory|no such|not there|is missing|not enough|"
-                        r"does not fit|already in use|invalid)\b", re.I)
+                        r"does not fit|already in use|invalid|no kernel library|plugin home)\b", re.I)
 
 PS_AT = re.compile(r"^At .+:\d+ char:\d+$")
+PS_AT_END = re.compile(r"\.ps1:\d+ char:\d+$")
 PS_SCRIPT = re.compile(r"^\S+\.ps1 : ")
+# The rest of a PowerShell error record after its message: the caret lines and the category lines.
+WRAPPED_TAIL = re.compile(r"^(?:\+ |\+$|~+$|CategoryInfo|FullyQualifiedErrorId|[A-Za-z]+Id\s*:)")
 
 # (key, pattern, what happened, what to do next)
 CAUSES = (
@@ -24,6 +27,17 @@ CAUSES = (
                        r"API key file could not be read|is not set in this shell, so there is no key", re.I),
      "The local API key couldn't be used.",
      "Check the API key reference under Advanced load settings, or turn the local API off."),
+    # A plugin the profile needs is not in this Brilliance: serve.ps1's checks before the start (a kernels:
+    # name with no DLL, the ERNIE-5.5 or Looper plugin home, the Looper adapter), the engine's warning for a
+    # kernels: name that matches no library, and its refusal of a plugin built for another ABI.
+    ("plugin", re.compile(r"needs the kernel plugin (?P<plugin>[\w.-]+)|"
+                          r"names '(?P<plugin2>[\w.-]+)', which is no kernel library|"
+                          r"has no (?P<plugin3>ERNIE-5\.5|Looper) plugin home|"
+                          r"(?P<adapter>Looper adapter) .* is not there|"
+                          r"plugin '(?P<plugin4>[^']+)' was built against ABI version", re.I),
+     "This model needs the {plugin}, which this Brilliance is missing.",
+     "Extract the whole Brilliance ZIP again into a new folder (security software can remove a plugin file), "
+     "or check Updates. The startup log below names the file."),
     ("architecture", re.compile(r"no architecture plugin claims|architecture plugin '[^']*' is not loaded|"
                                 r"no plugin named", re.I),
      "This Brilliance has no architecture plugin for this model.",
@@ -53,8 +67,44 @@ def explain(log_text, limit=400):
     # A PowerShell exception prints its message, then "At <script>:<line> char:<n>".
     errors = [line for n, line in enumerate(lines) if ERROR_LINE.search(line) or PS_SCRIPT.match(line)
               or (n + 1 < len(lines) and PS_AT.match(lines[n + 1]))]
+    # serve.ps1 started by the app (-Background) writes a thrown message wrapped at the console's width,
+    # one phrase split over several lines ("... needs" / "the kernel plugin ktqi ..."). Each such message
+    # is also read whole: the lines before its "At <script>:..." line back to the launcher's previous line
+    # (a "serve:" line), an engine line or the previous exception, joined. Later entries in `errors` are
+    # tried first.
+    def at_line(i):   # "At <script>:<line> char:<n>", itself wrapped when the path is long
+        return i < len(lines) and (PS_AT.match(lines[i]) or (
+            lines[i].startswith("At ") and i + 1 < len(lines) and PS_AT_END.search(lines[i + 1])))
+    for n in range(1, len(lines)):
+        if not at_line(n):
+            continue
+        k = n - 1
+        while k > 0 and n - k < 16 and not lines[k - 1].startswith(("serve:", "+ ", "+CategoryInfo", "I ", "W ", "E ", "radiance:")) \
+                and not at_line(k - 1) and not PS_AT_END.search(lines[k - 1]) and not WRAPPED_TAIL.match(lines[k - 1]):
+            k -= 1
+        if k < n - 1:
+            errors.append(" ".join(lines[k:n]))
     for key, pattern, summary, step in CAUSES:
         for line in reversed(errors):
-            if pattern.search(line):
+            match = pattern.search(line)
+            if match:
+                if key == "plugin":
+                    summary, step = plugin_summary(match, summary, step)
                 return {"cause": key, "summary": summary, "next": step, "line": line[:300]}
     return None
+
+
+def plugin_summary(match, summary, step):
+    """The plugin cause names what is missing: a kernel plugin by its file's stem, a plugin home by its
+    project, or the Looper's adapter (a model file the user downloads, not part of Brilliance)."""
+    found = match.groupdict()
+    if found.get("adapter"):
+        return ("This Looper profile's adapter file isn't on this PC.",
+                "Download the adapter the profile names and set looper-adapter: to its path (docs\\LOOP.md). "
+                "The startup log below names the file.")
+    if found.get("plugin3"):
+        return summary.format(plugin=f"{found['plugin3']} plugin home"), step
+    name = found.get("plugin") or found.get("plugin2") or found.get("plugin4") or ""
+    name = re.split(r"[\\/]", name)[-1]
+    name = re.sub(r"(?i)\.dll$", "", name)
+    return summary.format(plugin=f"{name} plugin" if name else "plugin"), step

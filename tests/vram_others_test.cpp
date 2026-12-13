@@ -8,6 +8,7 @@
  * start then failed on "step batch staging: could not reserve 12.43 MiB", naming nobody. */
 #include "rad_test.h"
 
+#include "mem/vram_budget.h"
 #include "mem/vram_others.h"
 
 #include <string>
@@ -181,6 +182,154 @@ TEST(cards_with_no_address_are_not_read) {
     CHECK(!h[0].known);
     CHECK(!h[1].known);
     CHECK(read_vram_holders({}).empty());
+}
+
+/* ---- issue #22: other processes the free reading did not show ---------------------------------
+ *
+ * negbie's RX 9070 XT (16 GB, German Windows, iGPU off, so the card at 0000:03:00.0 drives the
+ * display), minicpm5-2b-1card on 0.4.6: Windows' counters had dwm.exe 551 MiB, firefox.exe 492 MiB,
+ * explorer.exe 152 MiB and others at 1.73 GiB on the card, but the budget's `already held`
+ * (capacity - free) was 1.01 GiB, the same as on the tester's other card, where others held
+ * 2.55 MiB. Claimable came to 14.43 GiB with an 11.75 GiB cache (8 x 32K, 100% of the worst case),
+ * and the cache's backing failed at startup. */
+static const int64_t kCap9070 = 16304 * MiB;               /* 15.92 GiB, what the card reports */
+static const int64_t kHeld22  = (int64_t)(1.01 * 1024) * MiB;
+static VramHolders issue22_display_card(int64_t self) {
+    VramHolders h = known({ VramHolder{ 1204, "dwm.exe", 551 * MiB }, VramHolder{ 8812, "firefox.exe", 492 * MiB },
+                            VramHolder{ 6640, "explorer.exe", 152 * MiB }, VramHolder{ 9120, "SearchHost.exe", 290 * MiB },
+                            VramHolder{ 7004, "ShellExperienceHost.exe", 287 * MiB } });
+    h.self = self;
+    return h;
+}
+
+TEST(issue22_others_hidden_from_the_free_reading_are_counted_on_top) {
+    const VramHolders h = issue22_display_card(kHeld22);   /* this process: what the reading covers */
+    CHECK_EQ(vram_holders_total(h), 1772 * MiB);           /* 1.73 GiB */
+    const VramHeldCall c = vram_held_call(kCap9070, kCap9070 - kHeld22, h);
+    CHECK_EQ(c.measured, kHeld22);
+    CHECK_EQ(c.own, kHeld22);
+    CHECK_EQ(c.others, 1772 * MiB);
+    CHECK_EQ(c.hidden, 1772 * MiB);                        /* every byte the others hold */
+    CHECK(has(c.why, "so the reading left them out and the 1.73 GiB they hold is counted on top"));
+    CHECK(has(c.why, "2.74 GiB counted"));
+    /* As an R9700's counters read (disp22's F check): this process at 183 MiB of the 1.04 GiB
+     * measured, the rest a driver reserve no counter shows. Still all of the others: what they hold
+     * is not shrunk by the reserve. */
+    const VramHeldCall r = vram_held_call(kCap9070, kCap9070 - kHeld22, issue22_display_card(183 * MiB));
+    CHECK_EQ(r.hidden, 1772 * MiB);
+    /* Counters that miss this process altogether see the others beyond the reading too. */
+    CHECK_EQ(vram_held_call(kCap9070, kCap9070 - kHeld22, issue22_display_card(0)).hidden, 1772 * MiB);
+    /* A lighter desktop, under the reserve: the sizes cannot tell (183 + 703 MiB < 1.01 GiB), but
+     * dwm.exe on the card says it drives the display, and all of it is counted. */
+    VramHolders light = known({ VramHolder{ 1204, "DWM.exe", 551 * MiB }, VramHolder{ 6640, "explorer.exe", 152 * MiB } });
+    light.self = 183 * MiB;
+    const VramHeldCall l = vram_held_call(kCap9070, kCap9070 - kHeld22, light);
+    CHECK_EQ(l.hidden, 703 * MiB);
+    CHECK(has(l.why, "the card drives a display (dwm.exe holds 551.00 MiB of it)"));
+    /* The same sizes on a card with no compositor (an app's GPU preference set to a compute card)
+     * cannot be told from a reading that includes them: not added. */
+    VramHolders app = known({ VramHolder{ 19340, "T3 Code (Nightly).exe", 703 * MiB } });
+    app.self = 183 * MiB;
+    CHECK_EQ(vram_held_call(kCap9070, kCap9070 - kHeld22, app).hidden, (int64_t)0);
+    /* A dwm.exe instance holding nothing on a card (as on every R9700 here) is not a display. */
+    VramHolders idle = known({ VramHolder{ 24948, "dwm.exe", 0 }, VramHolder{ 4, "System", 3 * MiB } });
+    idle.self = 183 * MiB;
+    CHECK_EQ(vram_held_call(kCap9070, kCap9070 - kHeld22, idle).hidden, (int64_t)0);
+}
+
+TEST(others_the_free_reading_already_includes_are_not_counted_twice) {
+    /* The 11-22 R9700 case: T3 Code's 720 MiB on bus 32 was in the free reading, so measured
+     * covers this process plus it. The plan must not shrink. */
+    VramHolders h = known({ kT3, kHold });
+    h.self = 1024 * MiB;
+    const int64_t cap = 32 * 1024 * MiB;
+    const int64_t measured = 1024 * MiB + 736 * MiB + 200 * MiB;   /* + what the driver holds for nobody */
+    const VramHeldCall c = vram_held_call(cap, cap - measured, h);
+    CHECK_EQ(c.hidden, (int64_t)0);
+    CHECK(has(c.why, "already covers the 736.00 MiB other processes hold"));
+    /* Within the slack, the counters' and the reading's noise adds nothing either. */
+    const VramHeldCall s = vram_held_call(cap, cap - (1024 + 736 - 40) * MiB, h);
+    CHECK_EQ(s.hidden, (int64_t)0);
+    /* And past it, a counter that over-reads this process adds what the others hold, no more. */
+    VramHolders tiny = known({ VramHolder{ 77, "dwm.exe", 3 * MiB } });
+    tiny.self = 1600 * MiB;
+    CHECK_EQ(vram_held_call(cap, cap - 1024 * MiB, tiny).hidden, 3 * MiB);
+}
+
+TEST(no_other_process_or_no_counters_changes_nothing) {
+    VramHolders none = known({});
+    none.self = 900 * MiB;
+    const VramHeldCall c = vram_held_call(kCap9070, kCap9070 - kHeld22, none);
+    CHECK_EQ(c.hidden, (int64_t)0);
+    CHECK_EQ(c.measured, kHeld22);
+    CHECK(has(c.why, "no other process holds any of it"));
+    const VramHeldCall u = vram_held_call(kCap9070, kCap9070 - kHeld22, VramHolders{});
+    CHECK_EQ(u.hidden, (int64_t)0);
+    CHECK(u.why.empty());                                  /* unknown: nothing to log */
+    CHECK_EQ(vram_held_call(0, 0, issue22_display_card(kHeld22)).hidden, (int64_t)0);
+}
+
+/* The #22 card's budget: the same facts with and without the hidden 1.73 GiB. */
+static Config issue22_config() {
+    Config c;
+    c.vram_weights_mib = 0;
+    c.vram_kv_mib = 0;
+    c.gpu_headroom_mib = 96;
+    c.host_pool_mib = 0;
+    c.max_seqs = 8;
+    c.max_ctx = 32768;
+    return c;
+}
+static VramFacts issue22_facts(int64_t hidden) {
+    VramFacts f{};
+    f.capacity = kCap9070;
+    f.free = kCap9070 - kHeld22 - hidden;   /* the engine takes the hidden part off free */
+    f.others_hidden = hidden;
+    f.arena = 380 * MiB;
+    f.statics = 2662 * MiB;
+    f.kv_ceiling = 12032 * MiB;             /* 11.75 GiB: 8 sequences at 32K */
+    f.kv_one = 1504 * MiB;
+    return f;
+}
+
+TEST(issue22_budget_counts_the_larger_figure_and_shrinks_the_cache_to_fit) {
+    Config before = issue22_config();
+    VramBudget b0;
+    CHECK_OK(vram_budget_trial(before, { issue22_facts(0) }, &b0));
+    CHECK_EQ(b0.kv, b0.kv_ceiling);                        /* 100% of the worst case, as reported */
+    CHECK_EQ(b0.others_hidden, (int64_t)0);
+    CHECK(has(b0.report, "measured: driver context, code objects, anything else resident"));
+
+    Config after = issue22_config();
+    VramBudget b;
+    CHECK_OK(vram_budget_trial(after, { issue22_facts(1772 * MiB) }, &b));
+    CHECK_EQ(b.already_held, kHeld22 + 1772 * MiB);
+    CHECK_EQ(b.others_hidden, 1772 * MiB);
+    CHECK_EQ(b.claimable, b0.claimable - 1772 * MiB);
+    /* The cache gives up full-length sequences, not the start: still at least one of them. */
+    CHECK(b.kv < b.kv_ceiling);
+    CHECK(b.kv >= 1504 * MiB);
+    CHECK(after.vram_kv_mib * MiB + after.vram_weights_mib * MiB <= b.claimable);
+    CHECK(has(b.report, "1.01 GiB measured + 1.73 GiB other processes hold beyond the free reading"));
+    CHECK(has(b.report, "the free reading left them out"));
+}
+
+TEST(issue22_a_card_too_full_for_the_fixed_costs_says_what_others_hold) {
+    Config c = issue22_config();
+    VramBudget b;
+    CHECK_EQ(vram_budget_trial(c, { issue22_facts(14 * 1024 * MiB) }, &b), RAD_E_NOMEM);
+    CHECK(has(b.report, "other processes hold beyond the free reading"));
+}
+
+TEST(issue22_out_of_memory_names_the_other_processes_and_what_to_do) {
+    const std::string s = vram_others_nomem_hint({ 0, 1 }, { "0000:03:00.0", "0000:0b:00.0" },
+                                                 { issue22_display_card(kHeld22), known({}) });
+    CHECK(has(s, "card 0 (0000:03:00.0) 1.73 GiB: dwm.exe (pid 1204) 551.00 MiB"));
+    CHECK(!has(s, "card 1"));
+    CHECK(has(s, "--max-num-seqs"));
+    CHECK(has(s, "graphics preference to another GPU"));
+    CHECK(vram_others_nomem_hint({ 0 }, { "0000:03:00.0" }, { known({}) }).empty());
+    CHECK(vram_others_nomem_hint({ 0 }, { "0000:03:00.0" }, { VramHolders{} }).empty());
 }
 
 RAD_TEST_MAIN()

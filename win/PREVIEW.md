@@ -1,7 +1,7 @@
-# Brilliance 0.4.6 for Windows
+# Brilliance 2026.12.13 for Windows
 
 Brilliance is a Windows build of [Radiance](https://codeberg.org/StillDeadcode/radiance), an LLM
-server for **AMD Radeon AI PRO R9700** cards. Brilliance 0.4.6 uses Radiance 2.9.0
+server for **AMD Radeon AI PRO R9700** cards. Brilliance 2026.12.13 uses Radiance 2.9.0
 and AMD's ROCm 10.2.0. The support guide includes speed measurements from Brilliance 0.4.5.
 
 **Desktop and server**
@@ -84,7 +84,9 @@ profile has thinking off, so the answer arrives in `content` at once.
    `6048448b1ffbb29df9ed44d5277cc00fc71db686959cc67f678c203e4d1d80ac`) from the Hugging Face
    repository `StillDeadcode/minicpm5-2b-iq8r` and serves it ([Fetching with serve.ps1](#fetching-with-serveps1)).
    Without a card, use `-Cpu` in place of `-Bus 3`. The server is ready when it prints
-   `server: listening on http://127.0.0.1:8000`.
+   `server: listening on http://127.0.0.1:8000`. The first start after unpacking a new release can
+   sit for about 2 minutes with nothing new in the window while Windows Defender checks the
+   package's plugins (see [Known limits](#known-limits)); let it finish.
 3. **To use a copy you already have**, replace `-Fetch` with `-Model <its path>`.
 4. **Ask it something**, from a second PowerShell window:
 
@@ -500,9 +502,9 @@ KV cache, which can hold fewer tokens than the two multiplied (see the notes bel
 | `hy4-2card-m300` | Hy4-flash EXL3-V3 m300 (text, tools) | 2 | Preview, **recommended** | 32K x 2 | DFly2 |
 | `hy4-4card-dfly-u4` | Hy4-flash IQR-V4 u4 (text, tools) | 4 | Preview | 64K x 8 | DFly2 |
 | `hy4-2card` | Hy4-flash IQR-V4 u3 (text, tools) | 2 | Preview | 8K x 1 | off |
-| `deepseek41-4card` | DeepSeek-V4.1-Flash-1017 UD-IQ1_S (text) | 4 | Runs, **recommended** | 4K x 1 | off |
-| `deepseek41-2card` | the same, one process a card | 2 | Runs, **recommended**; needs about 80 GiB free RAM | 4K x 1 | off |
-| `deepseek41-2card-oneproc` | the same, one process | 2 | Runs | 4K x 1 | off |
+| `deepseek41-4card` | DeepSeek-V4.1-Flash-1017 UD-IQ1_S (text) | 4 | Runs, **recommended** | 32K x 2 | off |
+| `deepseek41-2card` | the same, one process a card | 2 | Runs, **recommended**; needs about 80 GiB free RAM | 32K x 3 | off |
+| `deepseek41-2card-oneproc` | the same, one process | 2 | Runs | 32K x 1 | off |
 | `ernie55-4card-iq3rs-ppc-dspark` | ERNIE-5.5-Flash-Preview IQ3R-S (text, tools), one process a card | 4 | Preview, **recommended** | 16K x 1 | DSpark |
 | `ernie55-4card-iq3rs-dspark` | the same, one process | 4 | Preview | 16K x 1 | DSpark |
 | `ernie55-4card-ppc` | ERNIE-5.5-Flash-Preview IQ8R trunk (text, tools), one process a card | 4 | Preview | 16K x 1 | off |
@@ -561,8 +563,13 @@ KV cache, which can hold fewer tokens than the two multiplied (see the notes bel
   ([known issue 8](SUPPORT.md#known-issues)). To compare, repeat one request from the same cache state.
 - **DeepSeek-V4.1** (`deepseek41-*`):
   - Send `temperature` with each request: the model sets no sampling of its own.
-  - Text only, 4,096 tokens, one request at a time, no drafting. Its 103 GiB Engram table is read
-    from the file as each step needs it.
+  - Text only, 32,768 tokens (4,096 before v2026.12.13), no drafting. Its 103 GiB Engram table is
+    read from the file as each step needs it. The requests a profile serves at once (two on four
+    cards, three on `deepseek41-2card`) share about one full-length session of KV cache.
+  - A desktop Sandbox chat fits: its first request is about 8,600 tokens with its tools.
+    `deepseek41-2card-oneproc`, the engine Sandbox's two-card entry, prefills slowly: about 65 s for
+    that first request and about 2.5 minutes for a 26K-token prompt, against about 11 s and 20 s on
+    `deepseek41-2card`.
   - The file is `deepseek-v4.1-flash-1017-ud-iq1_s-dspark-q8_0.rad` (257.85 GiB, joined from 26
     parts) in `dad-vibes/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-rad`. bakon3's uncensored container, with
     the same trunk, serves with the same profiles.
@@ -621,7 +628,8 @@ The [known-issue table](SUPPORT.md#known-issues) lists every limit with its stat
 | **Flash-Next on two cards** | A write to host memory is lost now and then; the server re-sends it, at about 4% of decode speed. A block it cannot recover stops the server with exit status 70. |
 | **Long-run stability** | Unproven on the current Flash-Next two- and four-card profiles. Don't stop a four-card server mid-prompt while a large build runs beside it: that case is untested. |
 | **Flash-Next on one card** | Needs about 80 GiB of free RAM and does not speed up with more requests at once. |
-| **Drafting and greedy text** | Drafting (DFlash2, MTP, DFly2) and plain decoding can pick different near-tied tokens. Both are the model's answer. On Hy4-flash's IQR-V4 profiles, `-Env BRILLIANCE_EXACT_VERIFY=1` makes drafted text match drafting off, at about 121 instead of 140 tokens/s; it was not tried on the EXL3 m410 and m300 files ([known issue 5](SUPPORT.md#known-issues)). |
+| **Drafting and greedy text** | At temperature 0, drafting (EAGLE, MTP, DFlash2, DFly2, DSpark) can word an answer differently from `-Draft off` on some models; the answer stays correct. With an adaptive draft window the wording can also change from run to run. Mistral, Ornith, Nemotron and Ling W4A8 give the same text either way. `-Env BRILLIANCE_EXACT_VERIFY=1` makes `hy4-4card-m410`, `hy4-4card-dfly-u4` and Flash-Next match, at some decode speed; ERNIE, Qwen4, Qwen3.8-27B, Inkling, Ling EXL3 and `hy4-2card-m300` still differ with it. For repeatable text use `-Draft off`, or `qwen4-35b-1card-df2-fixed` ([known issue 5](SUPPORT.md#evidence-notes-for-numbered-issues)). |
+| **First start after unpacking** | With Windows Security's cloud-delivered protection on (the default), the first server start of a new release can sit for about 2 minutes with nothing new in its window or log. Defender sends each new plugin DLL for a cloud check (event 2050 in Windows Defender's Operational log) and holds the load until the answer comes. It happens once per release: later starts reach the model load in about a second. Wait; don't stop the server. |
 | **Video generation** | Qualified with Windows' encoder: set `BRILLIANCE_H264_ENCODER=h264_mf`. The default tries AMD's `h264_amf` first, which is not qualified and can pick the integrated GPU. |
 | **Speech synthesis and music** | Not supported: `/v1/audio/speech` answers 501. |
 | **Dashboard card readings** | Load and power come from the AMD driver (ADL). Without it they show as not available. |

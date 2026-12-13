@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 keptn42 and the radiance contributors
+ * Derived from turboderp/exllamav3 specification (MIT, clean-room C99 transcription), modified for KTQ. */
 /* ktqi_decode.c -- the "ktqi" oracle (ktqi_decode.h). Plain C99; build with -ffp-contract=off. */
 #include "ktqi_decode.h"
 #include "ktq_decode.h"

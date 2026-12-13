@@ -1,5 +1,6 @@
 /* Discover in Local Models (discover.js). */
-.discover { max-width: 820px; margin: 0 clamp(18px, 3vw, 32px) 28px; padding-top: 17px; border-top: 1px solid var(--line); }
+/* Lines up with the model pane above it (.model-selection's padding). */
+.discover { max-width: calc(820px - 2 * clamp(14px, 2.4vw, 24px)); margin: 0 clamp(14px, 2.4vw, 24px) 18px; padding-top: 9px; border-top: 1px solid var(--line); }
 .discover > summary { cursor: pointer; font-weight: 650; overflow-wrap: anywhere; }
 .discover > summary small { margin-left: 6px; font-weight: 450; }
 .discover-body { display: grid; gap: 8px; margin-top: 10px; }

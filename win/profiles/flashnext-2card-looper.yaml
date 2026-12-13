@@ -28,7 +28,9 @@
 # For the matched stock run of the same build, set looper-mode: off.
 #
 # The model file: StillDeadcode/qwen3.8-next-flash-iqr-v4 on Hugging Face (revision 679c9432),
-# qwen3.8-next-flash-iqr-v4.rad. Point `model:` and `looper-adapter:` at where they are.
+# qwen3.8-next-flash-iqr-v4.rad. Point `model:` at where it is.
+# The adapter (its brilliance-fetch-adapter line) is found by its repository in the model folder, or
+# fetched with the model (serve.ps1 -Fetch, or the Desktop's download review); no edit is needed.
 #
 # Loopback only and no key. To serve the local network: -Listen 0.0.0.0 -ApiKey env:NAME (or
 # -ApiKey off), and allow the port for the private network only.
@@ -58,4 +60,5 @@ models:
       qwen4exp_fp8:
         looper-mode: flash-next
         looper-adapter: D:/models/hf/alesha-pro/Looped-Qwen3.8-Flash-Next/ckpt_final.safetensors
+        # brilliance-fetch-adapter: alesha-pro/Looped-Qwen3.8-Flash-Next 6dd1db3e9e66ae80e29cfc816f604cc0960e0cec ckpt_final.safetensors
         looper-passes: 2

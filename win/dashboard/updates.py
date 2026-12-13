@@ -221,10 +221,10 @@ class Updates:
                         raise ValueError("Finish or cancel the active BetterBench run before updating.")
                     self.app.refresh()
                     if not drain and (self.app.process or self.app.stage in ("launching", "downloading", "stopping")):
-                        raise ValueError("Confirm that Brilliance may stop its managed model before installing.")
+                        raise ValueError("Confirm that Brilliance may stop the running model before installing.")
                     self.app.closing = gated = True
                 if not self.app.start_drain():
-                    raise ValueError(self.app.message or "Radiance is still running. Retry after it stops.")
+                    raise ValueError(self.app.message or "A model is still running. Retry after it stops.")
                 result = self.install_package(offered["confirmation"])
                 if result.returncode == 3:
                     with self.lock:

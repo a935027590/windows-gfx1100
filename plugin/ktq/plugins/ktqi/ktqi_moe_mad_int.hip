@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ.
 // ktqi_moe_mad_int.hip -- integer-rate routed-expert KTQ kernels (codebook mad) plus shared
 // units/prep kernels; delegates fractional rates to ktqi_moe_mad_frac.hip.
 #define KTQI_MOE_SHARED_IMPL 1

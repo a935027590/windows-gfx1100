@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* embed_tq.h -- `embed_tq`, the token-embedding gather from a table-quantised, Hadamard-rotated table.
  *
  * The table is what radiance's rtn quantiser writes for

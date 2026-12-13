@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ.
 /* embed_ktqi.hip -- the device row of embed_ktqi (embed_ktqi.h): exactly ktqi_decode_rows' row of the token, RNE bf16.
  * A workgroup of 256 threads does one (token, 128 columns) chunk at a time. The block's 64 tiles go to LDS as stored
  * (8 strips x 8 tiles, m / 2 words each). Then, 32 block rows a pass, 8 threads a row: each thread decodes 16 consecutive
@@ -29,6 +32,13 @@ static_assert(sizeof(EmbedKtqiCall) <= RAD_CHAIN_KARG_OFF,
 namespace {
 
 using namespace ktqdense_kernel;
+
+__device__ __forceinline__ void lds_barrier() {
+    __builtin_amdgcn_fence(__ATOMIC_RELEASE, "workgroup", "local");
+    asm volatile("s_wait_dscnt 0" ::: "memory");
+    __builtin_amdgcn_s_barrier();
+    __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "workgroup", "local");
+}
 
 /* ktq_tile_to_pos: tile row r (k axis), column c (n axis) -> ring position */
 __device__ __forceinline__ int tile_pos(int r, int c) {
@@ -116,7 +126,7 @@ __device__ __forceinline__ void chunk(const EmbedKtqiCall& c, Lds& L, long long 
     float su[16];
 #pragma unroll
     for (int rt = 0; rt < 16; ++rt) su[rt] = half_to_float(c.suh[128 * g + 16 * s + rt]);
-    __syncthreads();
+    lds_barrier();
     float T[4] = {0.f, 0.f, 0.f, 0.f};   /* phase B (t < 128: column t): each pass's 32-row partial */
     for (int pass = 0; pass < 4; ++pass) {
         const int r = 32 * pass + lr;
@@ -148,7 +158,7 @@ __device__ __forceinline__ void chunk(const EmbedKtqiCall& c, Lds& L, long long 
             }
 #pragma unroll
         for (int i = 0; i < 16; ++i) L.R[lr][16 * s + i] = __fmul_rn(__fmul_rn(v[i], kHad), su[i]);
-        __syncthreads();
+        lds_barrier();
         if (t < 128) {   /* the cone of element j of the butterfly over the pass's 32 rows: stages 1, 2, 4, 8, 16 */
             float u[16];
 #pragma unroll
@@ -162,7 +172,7 @@ __device__ __forceinline__ void chunk(const EmbedKtqiCall& c, Lds& L, long long 
                 for (int i = 0; i < w; ++i) u[i] = (j & h) ? __fsub_rn(u[2 * i], u[2 * i + 1]) : __fadd_rn(u[2 * i], u[2 * i + 1]);
             T[pass] = u[0];
         }
-        __syncthreads();   /* R is rewritten by the next pass */
+        lds_barrier();   /* R is rewritten by the next pass */
     }
     if (t < 128) {
         const float l = (j & 32) ? __fsub_rn(T[0], T[1]) : __fadd_rn(T[0], T[1]);
@@ -203,18 +213,25 @@ template <int CB>
 __global__ __launch_bounds__(256) void embed_ktqi_rows(EmbedKtqiCall c) {
     __shared__ Lds L;
     const int t = (int)threadIdx.x;
-    const long long mi = blockIdx.x;
+    /* Materialize architected ttmp workgroup IDs into plain SGPRs before chunk() so LLVM
+     * cannot schedule a ttmp read between v_cmp and v_cndmask (radisa ALU_WAIT_TTMP). */
+    int bx = (int)blockIdx.x;
+    int by = (int)blockIdx.y;
+#ifdef __HIP_DEVICE_COMPILE__
+    asm volatile("" : "+s"(bx), "+s"(by));
+#endif
+    const long long mi = bx;
     unsigned short* xr = c.x + mi * c.x_pitch;
     const long long id = c.tokens[mi];
     if (id < 0 || id >= c.n_vocab) {
-        if (blockIdx.y == 0)
+        if (by == 0)
             for (long long k = t; k < c.n_embd; k += 256) xr[k] = 0;
         return;
     }
     if (mi > 0 && first_of(c.tokens, mi, t, 256, &L.red) != mi) return;
     fill_lut<CB>(L, t);
     const long long n = embed_ktqi_row(id, c.n_vocab, c.r16);
-    for (int g = (int)blockIdx.y; g < (int)(c.n_embd / 128); g += (int)gridDim.y) chunk<CB>(c, L, n, g, xr, t);
+    for (int g = by; g < (int)(c.n_embd / 128); g += (int)gridDim.y) chunk<CB>(c, L, n, g, xr, t);
 }
 
 /* A repeated token's row (an id seen earlier in the batch): copied from its first occurrence after embed_ktqi_rows. */
@@ -241,26 +258,32 @@ extern "C" int embed_ktqi_device_launch(const RadArgs* a, RadStream stream) {
     const hipStream_t st = (hipStream_t)stream;
     const bool use_chain = rad_param_geti(a->p, a->n_p, "chain", 0) != 0 &&
                            c.M <= EMBED_KTQI_DEDUP_M && c.M <= KTQI_CHAIN_MAX_M;
+    void* kargs[] = {&c};
     if (c.M <= EMBED_KTQI_DEDUP_M) {
         const dim3 grid((unsigned)c.M, (unsigned)(c.n_embd / 128));
+        const void* fn = nullptr;
         switch (c.cb) {
         case KTQI_CB_MAD:
-            if (use_chain) hipLaunchKernelGGL((embed_ktqi_cols<KTQI_CB_MAD, r4dchain>), grid, dim3(256), 0, st, c);
-            else hipLaunchKernelGGL((embed_ktqi_cols<KTQI_CB_MAD, R4dUnchained>), grid, dim3(256), 0, st, c);
+            fn = use_chain ? (const void*)embed_ktqi_cols<KTQI_CB_MAD, r4dchain>
+                           : (const void*)embed_ktqi_cols<KTQI_CB_MAD, R4dUnchained>;
             break;
         default: return RAD_E_INVAL;
         }
+        return hipLaunchKernel(fn, grid, dim3(256), kargs, 0, st) == hipSuccess ? RAD_OK : RAD_E_DEVICE;
     } else {
         unsigned splits = 1u;
         const int ng = (int)(c.n_embd / 128);
         while (c.M * (long long)splits < 256LL && ng >= (int)(splits * 2u)) splits <<= 1;
         const dim3 grid_rows((unsigned)c.M, splits);
         const dim3 grid_copy((unsigned)c.M);
+        const void* fn_rows = nullptr;
         switch (c.cb) {
-        case KTQI_CB_MAD:    hipLaunchKernelGGL(embed_ktqi_rows<KTQI_CB_MAD>, grid_rows, dim3(256), 0, st, c); break;
+        case KTQI_CB_MAD: fn_rows = (const void*)embed_ktqi_rows<KTQI_CB_MAD>; break;
         default: return RAD_E_INVAL;
         }
-        hipLaunchKernelGGL(embed_ktqi_copy, grid_copy, dim3(256), 0, st, c);
+        if (hipLaunchKernel(fn_rows, grid_rows, dim3(256), kargs, 0, st) != hipSuccess)
+            return RAD_E_DEVICE;
+        return hipLaunchKernel((const void*)embed_ktqi_copy, grid_copy, dim3(256), kargs, 0, st) == hipSuccess
+                   ? RAD_OK : RAD_E_DEVICE;
     }
-    return hipGetLastError() == hipSuccess ? RAD_OK : RAD_E_DEVICE;
 }

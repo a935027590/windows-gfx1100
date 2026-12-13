@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 // ktqi_mad.hip.h -- the byte-sum GEMV: ktqi_dense on a mad weight with an int8 activation mode
 // (a8g128) at 1 .. 8 rows, the decode band of a step. mad's value is q = bytesum(h) - 126 with h = (s A + B) &
 // 0x3F3F3F3F the state's masked hash (ktqi_decode.h), so a weight times an int8 activation x is
@@ -47,14 +50,14 @@ static __device__ __forceinline__ void ktqi_mad_gemv_body(const KtqiGemm& q, flo
 #else
   constexpr int PFX = TT <= 2 ? PF : 1;   // activation stages: with the weights' at 1 / 2 rows, else at use
 #endif
-  const Ktqr4dGemm& p = q.g;
+  const Ktqr4dDenseGemm& p = q.g;
   const Planes w = planes_of(p, 0);
   const int WORDS = R::words(q.m);
   const int tid = (int)threadIdx.x, lane = tid % WAVE32;
   const int wave = __builtin_amdgcn_readfirstlane(tid / WAVE32);
   const int h = lane >> 4, nl = lane & 15;
   const int cb = (int)blockIdx.x, T = p.T;
-  const int N = w.rows, K = w.cols, ntiles = N / 16, nkb = K / 128;
+  const int N = w.rows, K = w.cols, ntiles = q.cnt > 0 ? q.cnt : N / 16, nkb = K / 128;   // cnt: a row span's stride
   const int mat_a = (w.suh1 != w.suh && cb * 128 >= N / 2) ? 1 : 0;
   int kb0 = 0, kb1 = nkb;
   if constexpr (KS) {
@@ -99,6 +102,9 @@ static __device__ __forceinline__ void ktqi_mad_gemv_body(const KtqiGemm& q, flo
           for (int x = 0; x < NW; x++) {
             if constexpr (R::JOIN) {   // run 0's second word is one of run 1's (madh picks it): three loads, not four
               if (r == 0 && x == 1) { W[j][0][1] = 0u; continue; }
+            }
+            if constexpr (R::JOIN3) {  // run 0's third word is one of run 1's: five loads, not six
+              if (r == 0 && x == 2) { W[j][0][2] = 0u; continue; }
             }
             W[j][r][x] = __builtin_amdgcn_raw_buffer_load_b32(wrs, 4u * (unsigned)plan.woff[r][x] + j * jbytes, so, kAux);
           }
@@ -180,21 +186,23 @@ static __device__ __forceinline__ void ktqi_mad_gemv_body(const KtqiGemm& q, flo
 
   // ---- the lane pair's halves, x the step, into the WMMA accumulator layout (lane: row l % 16, columns 8 (l / 16) + e)
   const float step = (float)__builtin_bit_cast(_Float16, (unsigned short)KTQI_I8_STEP);
-  float* const tr = lds + 2048 + wave * (NPW * TT * 16);   // [NPW][TT][16] past the epilogue's tiles
+  /* tr [NPW][TT][16] (<= 4 KiB) is completely consumed before __syncthreads() below, so it
+   * reuses lds[0..] ahead of epilogue_block (8 KiB), halving shared memory from 16 KiB to 8 KiB. */
+  float* const tr = lds + wave * (NPW * TT * 16);
 #pragma unroll
   for (int j = 0; j < NPW; j++)
 #pragma unroll
     for (int t = 0; t < TT; t++) {
-      const float c = (accf[j][t] + __shfl_xor(accf[j][t], 16, WAVE32)) * step;
+      const float c = (accf[j][t] + x16_f(accf[j][t])) * step;
       if (h == 0) tr[(j * TT + t) * 16 + nl] = c;
     }
-  __syncthreads();
+  lds_barrier();
   v8f acc[NPW];
 #pragma unroll
   for (int j = 0; j < NPW; j++)
 #pragma unroll
     for (int e = 0; e < 8; e++) acc[j][e] = nl < TT ? tr[(j * TT + (nl < TT ? nl : 0)) * 16 + 8 * h + e] : 0.f;
-  __syncthreads();
+  lds_barrier();
 
   if constexpr (KS) {   // nt_pass's: this slice's sums, the last arriver of the column block sums the slices in order
     const int nrun = T;
@@ -206,13 +214,13 @@ static __device__ __forceinline__ void ktqi_mad_gemv_body(const KtqiGemm& q, flo
         *(v4f*)d = (v4f){acc[j][0], acc[j][1], acc[j][2], acc[j][3]};
         *(v4f*)(d + 4) = (v4f){acc[j][4], acc[j][5], acc[j][6], acc[j][7]};
       }
-    __shared__ unsigned s_arrived;
+    unsigned* const s_arrived = (unsigned*)lds + 2048;  // past 8 KiB epilogue tiles (+16 B dynamic LDS, no static __shared__)
     __threadfence();
     __syncthreads();
     if (tid == 0)
-      s_arrived = __hip_atomic_fetch_add(&q.kctr[cb], 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT);
+      *s_arrived = __hip_atomic_fetch_add(&q.kctr[cb], 1u, __ATOMIC_ACQ_REL, __HIP_MEMORY_SCOPE_AGENT);
     __syncthreads();
-    if (s_arrived != (unsigned)q.ksn - 1u) return;   // workgroup-uniform
+    if (*s_arrived != (unsigned)q.ksn - 1u) return;   // workgroup-uniform
     if (tid == 0) __hip_atomic_store(&q.kctr[cb], 0u, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
     __threadfence();
 #pragma unroll
@@ -228,7 +236,7 @@ static __device__ __forceinline__ void ktqi_mad_gemv_body(const KtqiGemm& q, flo
     }
   }
   [[maybe_unused]] v8h svp[epi_opw<NPW, 1>()][1];
-  epilogue_block<NPW, 1, false, false, KTQR4D_NT_EPIC>(p, w, acc, wave, 0, lane, cb, nl, nl < T, true, lds, svp, q.r16);
+  epilogue_block<NPW, 1, false, false, KTQR4D_NT_EPIC, false, false>(p, w, acc, wave, 0, lane, cb, nl, nl < T, true, lds, svp, q.r16);
 }
 
 template <class R, int NPW, int TT, bool KS, class CH = R4dUnchained>
@@ -245,7 +253,7 @@ ktqi_mad_gemv_kernel(KtqiGemm q) {
 // (row t at xr + t mats RB, matrix i's plane at i RB), which the GEMV then reads as q.xq.
 #ifdef KTQI_NT_SHARED_IMPL
 static __device__ __forceinline__ void ktqi_mad_rows_body(const KtqiGemm& q) {
-  const Ktqr4dGemm& p = q.g;
+  const Ktqr4dDenseGemm& p = q.g;
   const Planes w = planes_of(p, 0);
   const int lane = (int)threadIdx.x % WAVE32;
   const int K = w.cols, nkb = K / 128, mats = w.suh1 != w.suh ? 2 : 1;
@@ -267,11 +275,8 @@ static __device__ __forceinline__ void ktqi_mad_rows_body(const KtqiGemm& q) {
 #pragma unroll
   for (int e = 0; e < 4; e++) o[e] = ((q4 >> (8 * e)) & 0xFFu) * 0x01010101u;
   *(v4u*)(rb + (size_t)(kb * 128 + 4 * lane) * 4) = o;
-  int s4 = __builtin_amdgcn_sudot4(true, (int)q4, true, 0x01010101, 0, false);
-  s4 += __shfl_xor(s4, 2, WAVE32);
-  s4 += __shfl_xor(s4, 4, WAVE32);
-  s4 += __shfl_xor(s4, 8, WAVE32);
-  s4 += __shfl_xor(s4, 16, WAVE32);
+  const int s4 = ktqi_mad_half_sum_i32(
+      __builtin_amdgcn_sudot4(true, (int)q4, true, 0x01010101, 0, false));
   if (lane == 0) ((float*)(rb + (size_t)4 * K))[kb] = sc;
   if (lane < 2) ((int*)(rb + (size_t)4 * K + 4 * nkb))[2 * kb + lane] = 126 * s4;
 }
@@ -310,7 +315,7 @@ static const void* mad_fn(int npw, bool ks, bool chain) {
 
 template <class R>
 static int ktqi_mad_launch_t(const KtqiGemm* qa, int npw, void* stream) {
-  const Ktqr4dGemm* a = &qa->g;
+  const Ktqr4dDenseGemm* a = &qa->g;
   const int T = a->T;
   if (T < 1 || T > 8) return RAD_E_SHAPE;
   if (a->cls[0].cols % 128 || a->y_cols % 128 || (!qa->xq && !a->xr)) return RAD_E_SHAPE;
@@ -326,7 +331,7 @@ static int ktqi_mad_launch_t(const KtqiGemm* qa, int npw, void* stream) {
   if (!q.xq) {   // no producer wrote the rows: the pre-pass quantises them once into the scratch
     const int mats = a->cls[0].suh1 ? 2 : 1, nkb = a->cls[0].cols / 128;
     const long long tasks = (long long)mats * T * nkb;
-    if (ktqi_mad_rows_go(&q, (unsigned)((tasks + 7) / 8), stream) != RAD_OK)
+    if (ktqi_mad_rows_go(&q, ktqi_cliff_rows((unsigned)((tasks + 7) / 8), 1u, 8u), stream) != RAD_OK)
       return RAD_E_DEVICE;
     q.xq = (const unsigned char*)a->xr;
     q.xq_ld = (int64_t)mats * KTQI_MAD_ROW_BYTES(a->cls[0].cols);
@@ -335,7 +340,7 @@ static int ktqi_mad_launch_t(const KtqiGemm* qa, int npw, void* stream) {
   void* qargs[] = {&q};
   dim3 grid((unsigned)(a->y_cols / 128), 1u, ks ? (unsigned)q.ksn : 1u);
   dim3 block((unsigned)(8 / npw * WAVE32));
-  return hipLaunchKernel(fn, grid, block, qargs, (size_t)16384, (hipStream_t)stream) == hipSuccess ? RAD_OK : RAD_E_DEVICE;
+  return hipLaunchKernel(fn, grid, block, qargs, (size_t)(ks ? 8192 + 16 : 8192), (hipStream_t)stream) == hipSuccess ? RAD_OK : RAD_E_DEVICE;
 }
 
 static int ktqi_mad_launch_int(const KtqiGemm* a, int npw, void* stream) {
@@ -360,6 +365,6 @@ static int ktqi_mad_launch_frac(const KtqiGemm* a, int npw, void* stream) {
   if (m < 2 || m > 128 || m % 2 || m % 16 == 0) return RAD_E_DTYPE;
   if (m < 16) return ktqi_mad_launch_t<RateFrac<CB, 1>>(a, npw, stream);
   if (m < 64) return ktqi_mad_launch_t<RateFrac<CB, 0, true>>(a, npw, stream);   // KA 1..3: the runs share words
-  if (m < 80) return ktqi_mad_launch_t<RateFrac<CB, 0>>(a, npw, stream);
-  return ktqi_mad_launch_t<RateFrac<CB, 2>>(a, npw, stream);
+  if (m < 86) return ktqi_mad_launch_t<RateFrac<CB, 0>>(a, npw, stream);   // K4.125..K5.25: max_off0 <= 16 (NW=2)
+  return ktqi_mad_launch_t<RateFrac<CB, 2, true>>(a, npw, stream);   // K5.375..K7.875: JOIN3 (5 loads/tile)
 }

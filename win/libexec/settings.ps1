@@ -250,9 +250,9 @@ function Get-BrlCards([string]$exe) {
   }
   try {
     foreach ($d in @(Get-PnpDevice -Class Display -PresentOnly -ErrorAction Stop)) {
-      $loc = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_LocationInfo -ErrorAction Stop).Data)"
-      if ($loc -notmatch '^PCI bus (\d+),') { continue }
-      $c = @($cards | Where-Object { $_.Bus -eq [int]$Matches[1] }) | Select-Object -First 1
+      $bus = Get-BrlPciBus $d.InstanceId
+      if ($bus -lt 0) { continue }
+      $c = @($cards | Where-Object { $_.Bus -eq $bus }) | Select-Object -First 1
       if (-not $c) { continue }
       $c.Name = "$($d.FriendlyName)"
       $drv = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_Driver -ErrorAction SilentlyContinue).Data)"
@@ -263,6 +263,18 @@ function Get-BrlCards([string]$exe) {
     }
   } catch { }
   return $cards
+}
+# A PnP device's PCI bus: DEVPKEY_Device_BusNumber, a number in every Windows language, else the
+# first number after "bus" in DEVPKEY_Device_LocationInfo, whose words follow the Windows language
+# ("PCI bus 3, ..." in English, "PCI-Bus 3, ..." in German: issue #22). -1 when neither reads.
+function ConvertFrom-BrlPciLocation([string]$loc) {
+  if ($loc -match '(?i)\bbus\b\D*?(\d+)') { return [int]$Matches[1] }
+  return -1
+}
+function Get-BrlPciBus([string]$instanceId) {
+  $n = (Get-PnpDeviceProperty -InstanceId $instanceId -KeyName DEVPKEY_Device_BusNumber -ErrorAction SilentlyContinue).Data
+  if ($null -ne $n -and "$n" -match '^\d+$') { return [int]"$n" }
+  return (ConvertFrom-BrlPciLocation "$((Get-PnpDeviceProperty -InstanceId $instanceId -KeyName DEVPKEY_Device_LocationInfo -ErrorAction SilentlyContinue).Data)")
 }
 function Format-BrlCard($c) {
   $s = "PCI bus $($c.Bus)"

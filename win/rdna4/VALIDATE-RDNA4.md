@@ -69,7 +69,8 @@ The file is then `$dest\minicpm5-2b-iq8r.rad`, the folder `serve.ps1 minicpm5-2b
 **On a 16 GB card, Qwen4-35B-A3B as well.** The qwen4 steps load `qwen4-35b-1card-16g`, the recommended
 model for 16 GB cards, and send it one chat message. They need `qwen4-35b-a3b-iq4r-v4-df2.rad`
 (39.85 GiB, from davetha/Qwen4-35B-A3B-Radiance-IQ4R-V4-DFlash2) and a machine with 32 GB of RAM or
-more. Ask the user before this download as well:
+more: the profile pins about 10.9 GiB of system RAM, within the 11.8-12.2 GiB Windows lets one process
+plan on a 32 GB PC. Ask the user before this download as well:
 
 ```powershell
 $dest4 = Join-Path $env:LOCALAPPDATA 'radiance\hf\davetha\Qwen4-35B-A3B-Radiance-IQ4R-V4-DFlash2'

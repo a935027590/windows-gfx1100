@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqi.h -- what ktqi's host files share. The ktqi kernel library serves `ktqi_dense` (include/ktqi_abi.h):
  * KTQ's weights at any rate in 1/8 steps, mad, on gfx1201 (the dense GEMM kernel with the decode a rate
  * policy, ktqi_nt.hip.h). Containers of the older `ktq` format have no importer in this tree, so they never reach
@@ -7,8 +10,8 @@
 
 #include "ktqi_abi.h"
 
-#if KTQI_IFACE_VERSION != 8
-#error "ktqi is written against KTQI_IFACE_VERSION 8 (include/ktqi_abi.h: int8_verify parameter, 129-row AQ threshold, 6-plane ktqi_actq, codebook mad)"
+#if KTQI_IFACE_VERSION != 10
+#error "ktqi is written against KTQI_IFACE_VERSION 10 (include/ktqi_abi.h: sandwich norm post/scale, row spans, int8_verify, 129-row AQ threshold, 6-plane ktqi_actq, codebook mad)"
 #endif
 #if KTQI_DECODE_API_VERSION != 4 || KTQI_ENCODING_VERSION != 4
 #error "ktqi is written against KTQI_DECODE_API_VERSION 4 and KTQI_ENCODING_VERSION 4"
@@ -43,6 +46,7 @@ int     ktqi_rerank_launch(const RadArgs* a, RadStream s);                 /* kt
 int     ktqi_rerank_shape(const RadParam* p, int n_p, int operand, RadOpdDesc* out);
 void    ktqi_rows_to_tiles(const uint32_t* rec, int64_t rows, int64_t cols, int m, uint32_t* out);
 void    ktqi_tiles_to_rows(const uint32_t* tiles, int64_t rows, int64_t cols, int m, uint32_t* out);
+int     ktqi_check_kfd_topology(const char* root);
 
 #ifdef __cplusplus
 }  /* extern "C" */

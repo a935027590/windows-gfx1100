@@ -59,6 +59,17 @@ HIP_KERNELS = {"share/radiance/kernels/" + name + ".dll" for name in ("libr3d", 
 # ERNIE-5.5's kernel library (plugin/ernie55) ships in a plugin home of its own, not in share/radiance/kernels.
 ERNIE55_KERNEL = "share/radiance-ernie55/kernels/libr4d_ernie55.dll"
 HIP_KERNELS.add(ERNIE55_KERNEL)
+# The plugin projects' card kernel libraries (win/PLUGINS.md): each carries GPU code for both chips, like
+# libr4d. A build that lost one would otherwise package without its device code.
+PLUGIN_KERNELS = ("share/radiance/kernels/ktqi.dll", "share/radiance/kernels/glm.dll",
+                  "share/radiance/kernels/spechub.dll", "share/radiance-looper/kernels/loopk.dll")
+# Architecture plugins of the plugin projects that no profile names (they are chosen by the container's
+# claim), so check_plugins requires them by name: radiance-ktq's (plugin/ktq).
+PLUGIN_ARCHITECTURES = ("share/radiance/architectures/qwen4_ktq.dll", "share/radiance/architectures/bailing_ktq.dll")
+# The Looper's plugin home (plugin/looper), which serve.ps1 puts first for a profile with looper options.
+LOOPER_HOME = ("share/radiance-looper/architectures/qwen4exp_fp8.dll", "share/radiance-looper/kernels/loopk.dll")
+KERNELS_LINE = re.compile(r"^  kernels\s*:\s*([^#\r\n]+)", re.M)
+LOOPER_OPTION = re.compile(r"^\s+looper-(?:mode|adapter|passes)\s*:", re.M)
 COMGR_LICENCE = "amd_comgr.LICENSE.txt"
 FFMPEG_LICENCE = "ffmpeg.LICENSE.txt"
 BUILD_LICENCES = {COMGR_LICENCE, FFMPEG_LICENCE}
@@ -486,12 +497,64 @@ def check_gpu_code(pkg, rep):
     for rel, sets in sorted(bad.items()):
         rep.err("GPU code", "%s has an offload bundle with chip code for %s; every bundle must hold exactly %s"
                 % (rel, ", ".join(sorted(sets)), named))
-    # libr4d_ernie55: ERNIE-5.5's own kernel plugin (plugin/ernie55), fat for both chips like libr4d.
-    for kernel in ("share/radiance/kernels/libr4d.dll", ERNIE55_KERNEL):
+    # libr4d_ernie55: ERNIE-5.5's own kernel plugin (plugin/ernie55), fat for both chips like libr4d, and
+    # the other plugin projects' card kernels (PLUGIN_KERNELS).
+    for kernel in ("share/radiance/kernels/libr4d.dll", ERNIE55_KERNEL) + PLUGIN_KERNELS:
         if os.path.isfile(os.path.join(pkg, kernel)) and not modules.get(kernel):
             rep.err("GPU code", "%s holds no %s code objects" % (kernel, named))
     rep.ok("GPU code", "%d modules, %d offload bundles, each with exactly %s code (%d chip entries)"
            % (len(modules), sum(modules.values()), named, entries))
+
+
+def plugin_stem(name):
+    """A kernel library's name as the engine compares it (core/plugin/loader.cpp, stem_of): the file's
+    stem without .dll and a leading lib."""
+    base = os.path.basename(name.strip().strip("'\""))
+    base = re.sub(r"(?i)\.(dll|so)$", "", base)
+    return base[3:] if base.startswith("lib") and len(base) > 3 else base
+
+
+def check_plugins(pkg, rep):
+    """Every plugin a shipped profile needs is in a GPU package: each name in a profile's server kernels:
+    list (in share/radiance/kernels or a plugin home's, share/radiance-*/kernels), the Looper's home when
+    a profile sets looper options, and radiance-ktq's architecture plugins. A profile whose plugin is
+    missing would otherwise fail on the user's PC, at load."""
+    if not os.path.isfile(os.path.join(pkg, "share/radiance/kernels/libr4d.dll")):
+        rep.ok("plugins", "a CPU package: no card plugins to check")
+        return
+    share = os.path.join(pkg, "share")
+    have = set()
+    for home in sorted(os.listdir(share)):
+        kdir = os.path.join(share, home, "kernels")
+        if (home == "radiance" or home.startswith("radiance-")) and os.path.isdir(kdir):
+            have |= {plugin_stem(f).lower() for f in os.listdir(kdir) if f.lower().endswith(".dll")}
+    profiles, named, looper, before = 0, set(), False, len(rep.errors)
+    for sub in ("profiles", "profiles/experimental"):
+        folder = os.path.join(pkg, sub)
+        if not os.path.isdir(folder):
+            continue
+        for f in sorted(os.listdir(folder)):
+            if not f.endswith(".yaml"):
+                continue
+            with open(os.path.join(folder, f), encoding="utf-8-sig") as fh:
+                text = fh.read()
+            profiles += 1
+            looper = looper or bool(LOOPER_OPTION.search(text))
+            m = KERNELS_LINE.search(text)
+            for name in (m.group(1).split(",") if m else []):
+                if not name.strip():
+                    continue
+                named.add(name.strip())
+                if plugin_stem(name).lower() not in have:
+                    rep.err("plugins", "%s/%s names the kernel plugin %s in kernels:, and no plugin home in the "
+                            "package has it" % (sub, f, name.strip()))
+    need = list(PLUGIN_ARCHITECTURES) + (list(LOOPER_HOME) if looper else [])
+    for rel in need:
+        if not os.path.isfile(os.path.join(pkg, rel)):
+            rep.err("plugins", "%s is missing (a plugin project's plugin, win/PLUGINS.md)" % rel)
+    if len(rep.errors) == before:
+        rep.ok("plugins", "%d profiles name %d kernel plugins (%s), all present; %d plugin-project files present"
+               % (profiles, len(named), ", ".join(sorted(named)), len(need)))
 
 
 def check_goose_scheduler(manifest, files, rep):
@@ -528,6 +591,7 @@ def main():
     check_internal(pkg, rep)
     check_manifest(pkg, rep)
     check_gpu_code(pkg, rep)
+    check_plugins(pkg, rep)
     for n in rep.notes:
         print("ok    " + n)
     for w in rep.warnings:

@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqi_a8.h -- ktqi's A8 prefill (the two-pass int8 form, KTQ design option C): what its host side, its device
  * side and its host tests share. Plain C; the index maps and the quantiser's arithmetic are KTQI_HD (host and device
  * compile the same lines, so the host tests check what the kernels compute).
@@ -39,7 +42,7 @@ extern "C" {
  * nt_pass's staged-slab form grows a 64-row block at a time; gfx1201 bench_twopass, the 48 : 16 layer, A8 / nt_pass at
  * M 144..256: x0.69-0.84 (K2), x0.70-0.89 (K3), x0.78-0.99 (K4); at 96 / 128 rows nt_pass wins (x1.02-1.40). */
 #define KTQI_A8_MIN_ROWS 129
-#define KTQI_A8_CHUNK_BYTES (192LL << 20)    /* the int8 plane of one column chunk, at most (T2's chunk) */
+#define KTQI_A8_CHUNK_BYTES (208LL << 20)    /* the int8 plane of one column chunk, at most (fits 40960 x 5120 in one chunk) */
 #define KTQI_A8_WS 0.027069091796875f        /* 4 K_INV = 4 x 0x1EEE = 1.732421875 x 2^-6, exact in f32 */
 #define KTQI_A8_ALIGN 256
 

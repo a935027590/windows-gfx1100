@@ -19,9 +19,21 @@
 #   expert-ram-mib: 0, weights-disk-tier: false
 #                                 nothing in ordinary RAM or read from the drive.
 #   prefix-cache-mib: (unset)     the prefix cache's host tier is not carried between processes.
+#   expert-split: (unset)         ERNIE's port splits the routed experts by width at TP4 (every rank holds a
+#                                 quarter of each expert's columns): faster decode, slower start. Each rank
+#                                 reads about 62.7 GiB of the container, so the server is ready in about 76-80 s.
+#                                 expert-split: 128,128,128,128 gives each rank whole experts (0.4.5's split):
+#                                 ready in about 26 s (32.8 GiB read a rank), but decode about 9% slower. A/B on
+#                                 the test machine (2026-12-13, the 0.4.6 build, the speed card, two loads each,
+#                                 the -b32 layout): one request 75.1 against 68.3 tok/s; best total at 4 streams
+#                                 148.1 against 136.1.
 #
-# Greedy identity (2026-12-06, the golden 8 and a long prompt pair, tokens and log-probabilities): byte-
-# identical, 10 of 10, to ernie55-4card-iq3rs-dspark in one process (its -b32 layout), drafting on and off.
+# Greedy identity (2026-12-06, Brilliance 0.4.1, the golden 8 and a long prompt pair, tokens and
+# log-probabilities): byte-identical, 10 of 10, to ernie55-4card-iq3rs-dspark in one process (its -b32
+# layout), with drafting on and with it off; that compared the layouts, not drafting on against off.
+# Drafting on against off (2026-12-13, this build): greedy wording parts at a near-tie (a prose answer
+# at its 10th token, 0.22 nat), also with BRILLIANCE_EXACT_VERIFY=1; the answers stay correct
+# (SUPPORT.md, known issue 5). For plain decoding's text, use -Draft off.
 #
 # Measured with the reserved-memory variant on the test machine (2026-12-06 7:42-7:47 PM CT, Brilliance pm/ppcdraft-041 5ac7b448, -20% / -50 mV /
 # 2518 MHz; the golden 8 greedy, server timings, two passes): decode 81.2 / 80.8 tok/s

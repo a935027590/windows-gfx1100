@@ -38,14 +38,22 @@ struct MlpHcKTQ {
     int  layer = 0;
 
     KtqDenseWeight wt_gate_up{}, wt_down{};
-    KtqAq          aq_down{};
+    KtqAq          aq_gu{}, aq_down{};
 
-    rad_op op_gate_up = 0, op_act = 0, op_down = 0, op_ar = 0;
+    rad_op op_gate_up = 0, op_act = 0, op_down = 0, op_ar = 0, op_ar_ov = 0;
+    int    ar_overlap = 0;
 
     int  declare(RadBuilder* b, Names& nm, const Geom& geom, int l, const Wire& wire,
                  const Src& src);
     void step(RadCtx* c, const RadBatch* batch, bool do_ar = true) const;
     void step_rows(RadCtx* c, int64_t rows, bool do_ar = true) const;
+    void pass(RadCtx* c, int64_t T, int64_t r0, int64_t rows, bool own_ar = true) const;
+    bool issues_ar(int64_t, int64_t) const { return op_ar != 0; }
+    void issue_ar(RadCtx* c, int64_t r0, int64_t rows) const {
+        RAD_ISSUE_N(c, op_ar_ov ? op_ar_ov : op_ar, rows * g.n_embd,
+                    brow_slice(w.h, r0, rows, g.n_embd), RAD_NONE);
+    }
+    void route_report(RadCtx*) const {}
 };
 
 inline int MlpHcKTQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l, const Wire& wire,
@@ -65,8 +73,12 @@ inline int MlpHcKTQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l, 
     RAD_ARCH_TRY(decl_ktq_weight(b, nm.f("blk.%d.ffn_down.weight", l), g.n_embd, g.n_ff,
                                   RAD_SHARD_COL, grp_layer(l), 0, nullptr, &wt_down, g.world));
 
+    if (w.aq && wt_gate_up.is_ktq && (ktq_kernel_opts().int8_verify || wt_gate_up.w_suh1)) {
+        RAD_ARCH_TRY(aq_gu.declare(b, g.max_tok, g.n_embd, "none", 0.0, 0.0, g.act_dtype,
+                                   {&wt_gate_up}, w.aq, w.h, 0, 0, 0, /*allow_xb=*/false));
+    }
     op_gate_up = decl_ktq_proj(b, g.max_tok, 2 * g.n_ff, g.n_embd, g.dtype, wt_gate_up,
-                                w.h, w.gate_up);
+                                w.h, w.gate_up, aq_gu.op ? &aq_gu : nullptr, 0);
     op_act = rw(b, RAD_OP(b, "silu_mul",
                     RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_ff),
                                RAD_STR("dtype", g.dtype)),
@@ -88,6 +100,8 @@ inline int MlpHcKTQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l, 
                                   RAD_INT("min_bytes", g.wire_min_bytes)),
                        RAD_NOWEIGHTS),
                    {w.h}, {w.h});
+        if (ar_overlap > 0)
+            op_ar_ov = decl_all_reduce_overlap(b, g, w.h, ar_overlap);
     }
 
     return (op_gate_up && op_act && op_down) ? RAD_OK : RAD_E_INVAL;
@@ -98,11 +112,24 @@ inline void MlpHcKTQ::step(RadCtx* c, const RadBatch* batch, bool do_ar) const {
 }
 
 inline void MlpHcKTQ::step_rows(RadCtx* c, int64_t T, bool do_ar) const {
-    issue_ktq_proj(c, op_gate_up, T, wt_gate_up, w.h, w.gate_up);
+    const KtqAq* aqg = aq_gu.issue(c, T);
+    issue_ktq_proj(c, op_gate_up, T, wt_gate_up, w.h, w.gate_up, aqg);
     const KtqAq* aqd = aq_down.issue(c, T);
     if (!aqd) RAD_ISSUE(c, op_act, brows(w.gate_up, T), brows(w.ffn, T));
     issue_ktq_proj(c, op_down, T, wt_down, w.ffn, w.h, aqd);
     if (do_ar && op_ar) RAD_ISSUE_N(c, op_ar, T * g.n_embd, brows(w.h, T), RAD_NONE);
+}
+
+inline void MlpHcKTQ::pass(RadCtx* c, int64_t, int64_t r0, int64_t rows, bool own_ar) const {
+    issue_ktq_proj_rows(c, op_gate_up, rows, r0, wt_gate_up, w.h, g.n_embd,
+                        w.gate_up, 2 * g.n_ff);
+    const KtqAq* aqd = aq_down.issue_rows(c, r0, rows);
+    if (!aqd)
+        RAD_ISSUE_N(c, op_act, rows, brow_slice(w.gate_up, r0, rows, 2 * g.n_ff),
+                    brow_slice(w.ffn, r0, rows, g.n_ff));
+    issue_ktq_proj_rows(c, op_down, rows, r0, wt_down, w.ffn, g.n_ff, w.h, g.n_embd, aqd);
+    if (own_ar && op_ar)
+        RAD_ISSUE_N(c, op_ar, rows * g.n_embd, brow_slice(w.h, r0, rows, g.n_embd), RAD_NONE);
 }
 
 }  /* namespace qwen4exp_ktq */

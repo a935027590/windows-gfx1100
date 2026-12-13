@@ -65,20 +65,33 @@ set_target_properties(ktq_import_c PROPERTIES
 target_compile_options(ktq_import_c PRIVATE -ffp-contract=off)
 target_link_libraries(ktq_import_c PUBLIC ktq_import_headers)
 
-# 2. The kernel plugin and its host and device tests, by keptn's own rules.
-add_subdirectory(plugins/ktqi)
-
-# 3. keptn's Qwen4 KTQ architecture plugin (hy4ktq-042, K1): `qwen4_ktq` (claims qwen4exp, qwen4moe and
-#    qwen4, each at quant `ktq` and `exl3`), on keptn's shared architecture helpers (common/ktq_arch/, the layer his
-#    root CMakeLists.txt calls ktq_arch_common) and his host test headers (common/tests/).
-#    Load it with `kernels: libr4d,libavx,ktqi,spechub`; libr4d_qwen4moe (his chained delta kernels)
-#    is not built here yet.
+# 2. keptn's shared architecture helpers (common/ktq_arch/, the layer his root CMakeLists.txt calls
+#    ktq_arch_common) and his host test headers (common/tests/). Defined before plugins/ktqi, whose
+#    ktqi_moe_cohort_arch_test links both when they exist (as his root CMakeLists.txt orders them).
+#    KTQ_ENABLE_PP2XTP2 is his switch for keptn's PP2xTP2 shm relay (common/ktq_arch/rad_pipe_relay.h);
+#    the relay is POSIX (flock, mmap of /dev/shm), so it is off on Windows and a RADIANCE_PIPE_STAGE
+#    request is refused there with RAD_E_UNSUPPORTED.
+if(WIN32)
+  set(KTQ_ENABLE_PP2XTP2 OFF CACHE BOOL "keptn's PP2xTP2 shm relay for the KTQ plugins (POSIX only)" FORCE)
+else()
+  option(KTQ_ENABLE_PP2XTP2 "Compile opt-in experimental PP2xTP2 pipeline stage support" ON)
+endif()
+find_package(Threads REQUIRED)
 add_library(ktq_arch_common INTERFACE)
 target_include_directories(ktq_arch_common INTERFACE ${KTQ_OOT_ROOT}/common/ktq_arch)
-target_link_libraries(ktq_arch_common INTERFACE ktq_import_headers)
+target_link_libraries(ktq_arch_common INTERFACE ktq_import_headers Threads::Threads)
+target_compile_definitions(ktq_arch_common INTERFACE KTQ_ENABLE_PP2XTP2=$<BOOL:${KTQ_ENABLE_PP2XTP2}>)
 add_library(ktq_test_headers INTERFACE)
 target_include_directories(ktq_test_headers INTERFACE ${KTQ_OOT_ROOT}/common/tests)
 target_link_libraries(ktq_test_headers INTERFACE radiance::abi)
+
+# 3. The kernel plugin and its host and device tests, by keptn's own rules.
+add_subdirectory(plugins/ktqi)
+
+# 4. keptn's Qwen4 KTQ architecture plugin (hy4ktq-042, K1): `qwen4_ktq` (claims qwen4exp, qwen4moe and
+#    qwen4, each at quant `ktq` and `exl3`), and his Bailing one (`bailing_ktq`, Ling). Load them with
+#    `kernels: libr4d,libavx,ktqi,spechub`; libr4d_qwen4moe and libr4d_qwen4_prefill (his delta
+#    kernels) are not built here.
 # keptn's cmake/KtqOotHelpers.cmake: a claim test loads the plugin through its exported stubs, which
 # needs a host that exports an executable's symbols to a dlopen'd module; not on Windows.
 function(ktq_add_claim_test target source)
@@ -97,5 +110,13 @@ function(ktq_add_claim_test target source)
   add_test(NAME ${target} COMMAND ${target} ${_files})
   set_tests_properties(${target} PROPERTIES LABELS "host;unit;fast")
 endfunction()
+if(KTQ_BUILD_TESTS AND KTQ_ENABLE_PP2XTP2)
+  # keptn's relay test drives the POSIX shm ring; not built where the relay is off (Windows).
+  add_executable(pipe_relay_test ${KTQ_OOT_ROOT}/common/tests/pipe_relay_test.cpp)
+  target_link_libraries(pipe_relay_test PRIVATE ktq_arch_common ktq_test_headers)
+  add_test(NAME pipe_relay_test COMMAND pipe_relay_test)
+  set_tests_properties(pipe_relay_test PROPERTIES LABELS "host;unit;fast")
+endif()
+
 add_subdirectory(plugins/qwen4_ktq)
 add_subdirectory(plugins/bailing_ktq)

@@ -363,6 +363,47 @@ try {
   Add-Release '0.5.2' -Variant 'gfx1200-preview' -InsideVariant 'none'
   $r = Run "$V\serve.ps1" @('-Update')
   Check ($r.Rc -eq 1 -and (Has $r.Out 'it is the normal package and this install is the gfx1200-preview one') -and (ReadJson "$V\current\MANIFEST.json").brilliance -eq '0.5.0') "a variant asset that holds the normal package is refused:`n$($r.Out)"
+
+  # ============================================================== date versions (after 0.4.6)
+  # Releases after 0.4.6 are named by their ship date (v2026.12.13; README, "Version names"). They
+  # rank above 0.4.6, every 0.x and 0.3.0-alpha.N; a zero-padded month (2027.01.05) ranks as its number;
+  # a date's release candidate (2026.12.14-rc1) is a pre-release below that date.
+  $script:releases = @()
+  Add-Release '0.3.0-alpha.5' -Pre
+  Add-Release '0.4.6'
+  Add-Release '0.4.5'
+  Add-Release '2026.12.13'
+  $D = Join-Path $tmp 'date pkg'
+  New-Package $D '0.4.6'
+  $r = Run "$D\serve.ps1" @('-Update', '-WhatIf')
+  Check ($r.Rc -eq 0 -and (Has $r.Out 'Brilliance 0.4.6 -> 2026.12.13') -and (Has $r.Out 'update: package Brilliance-2026.12.13-abcdef1-win64.zip')) "0.4.6 is offered 2026.12.13:`n$($r.Out)"
+  $dc = Join-Path $env:LOCALAPPDATA 'Brilliance\update-check.json'
+  if (Test-Path -LiteralPath $dc) { [IO.File]::Delete($dc) }
+  $r = Upd $D @('-StartRefresh', '-WaitRefresh')
+  Check ($r.Rc -eq 0 -and (ReadJson $dc).stable.version -eq '2026.12.13' -and (ReadJson $dc).prerelease.version -eq '2026.12.13') "the refresh caches 2026.12.13 as the newest stable and pre-release-channel release:`n$($r.Out)`n$([IO.File]::ReadAllText($dc))"
+  $r = Upd $D @('-Notice')
+  Check ($r.Out -eq 'Brilliance 2026.12.13 is available: serve.ps1 -Update') "the notice names 2026.12.13:`n$($r.Out)"
+  $r = Run "$D\serve.ps1" @('-Update')
+  Check ($r.Rc -eq 0 -and (ReadJson "$D\current\MANIFEST.json").brilliance -eq '2026.12.13' -and (Test-Path "$D\versions\2026.12.13\serve.ps1") -and (Test-Path "$D\versions\0.4.6\serve.ps1")) "0.4.6 updates to 2026.12.13 in versions\2026.12.13, keeping 0.4.6:`n$($r.Out)"
+  Add-Release '0.4.7'
+  $r = Run "$D\serve.ps1" @('-Update', '-WhatIf')
+  Check ($r.Rc -eq 0 -and (Has $r.Out 'Brilliance 2026.12.13 is up to date') -and -not (Has $r.Out '-> 0.4.7')) "a 0.4.7 published later is not newer than 2026.12.13:`n$($r.Out)"
+  Add-Release '2026.12.14-rc1' -Pre
+  $r = Run "$D\serve.ps1" @('-Update', '-WhatIf')
+  Check ($r.Rc -eq 0 -and (Has $r.Out 'Brilliance 2026.12.13 is up to date')) "the stable channel is not offered 2026.12.14-rc1:`n$($r.Out)"
+  $r = Run "$D\serve.ps1" @('-Update', '-WhatIf', '-Prerelease')
+  Check ($r.Rc -eq 0 -and (Has $r.Out 'Brilliance 2026.12.13 -> 2026.12.14-rc1')) "-Prerelease offers 2026.12.14-rc1:`n$($r.Out)"
+  Add-Release '2027.01.05'
+  Add-Release '2026.12.31'
+  $r = Run "$D\serve.ps1" @('-Update')
+  Check ($r.Rc -eq 0 -and (ReadJson "$D\current\MANIFEST.json").brilliance -eq '2027.01.05') "2027.01.05 is the newest, over 2026.12.31:`n$($r.Out)"
+  $st = ReadJson "$D\update-state.json"
+  Check ($st.active -eq '2027.01.05' -and $st.previous -eq '2026.12.13') "update-state.json names 2027.01.05 and 2026.12.13:`n$($st | ConvertTo-Json -Compress)"
+  $r = Run "$D\serve.ps1" @('-Update', '-Rollback')
+  Check ($r.Rc -eq 0 -and (ReadJson "$D\current\MANIFEST.json").brilliance -eq '2026.12.13') "-Rollback returns to 2026.12.13:`n$($r.Out)"
+  Add-Release '2027.01.06' -ClaimVer '2027.01.07'
+  $r = Run "$D\serve.ps1" @('-Update')
+  Check ($r.Rc -eq 1 -and (Has $r.Out "MANIFEST.json says version '2027.01.07'") -and (ReadJson "$D\current\MANIFEST.json").brilliance -eq '2026.12.13') "a date package whose MANIFEST names another date is refused:`n$($r.Out)"
 } finally {
   foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
   # Junctions are unlinked before the folder goes, so nothing is deleted through one.

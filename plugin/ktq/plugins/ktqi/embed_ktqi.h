@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* embed_ktqi.h -- `embed_ktqi`, the token-embedding gather from an ktqi (KTQ trellis) table, served from the
  * stored form: the record, suh and svh exactly as the container holds them (ktqimport/include/ktqi_encoding.h), no
  * load-time expansion.

@@ -149,11 +149,15 @@ function showError(node, message) {
   node.classList.toggle("error", Boolean(message));
 }
 
+// The GPUs a profile uses (catalog.profile_gpus): its tp, or stages x tp for a pipeline profile (PP2xTP2: 4).
+const gpusOf = (item) => Number(item?.gpus || item?.entries[0].defaults.tp || 1);
+
 function describe(item, showDetection = true) {
-  const tp = item.entries[0].defaults.tp;
-  const cards = tp ? `${tp} GPU${tp === "1" ? "" : "s"}` : item.source;
-  const size = item.download_gib == null ? "" : ` · ${item.download_gib} GiB download`;
-  const found = showDetection && item.entries[0].detected ? " · Detected" : "";
+  const gpus = item.entries[0].defaults.tp || item.pipeline ? gpusOf(item) : 0;
+  const cards = gpus ? `${gpus} GPU${gpus === 1 ? "" : "s"}` : item.source;
+  const here = showDetection && item.entries[0].detected;
+  const size = item.download_gib == null ? "" : ` · ${item.download_gib} GiB${here ? "" : " download"}`;
+  const found = here ? " · On this PC" : "";
   const capability = item.entries[0].capability;
   return `${capability ? `${capability} · ` : ""}${cards}${size}${found}`;
 }
@@ -174,21 +178,41 @@ function setProfile(name) {
   state.discover = null;
   state.localChoice = "";
   localFile.value = "";
-  const needed = Number(selected()?.entries[0].defaults.tp || 1);
+  const needed = gpusOf(selected());
   const existing = pickedBuses();
   const active = state.status?.active;
   const assigned = active?.devices.map((card) => String(pciBus(card.bdf))).filter((bus) => bus !== "null") || [];
   const prior = assigned.length ? assigned : (active?.requested_buses || []).map(String);
   const compatible = (ids) => ids.length === needed && new Set(ids).size === needed && ids.every((id) =>
     state.status?.adapters?.some((card) => String(card.bus) === id && !card.integrated));
-  $("buses").value = compatible(existing) ? existing.join(",") : compatible(prior) ? prior.join(",") : "";
-  $("context").value = "";
-  $("parallel").value = "";
-  $("drafting").value = "default";
+  // This profile's settings from its last load (saved per profile, so nothing carries over to another).
+  const saved = state.catalog?.load_settings?.[name];
+  const savedBuses = saved?.buses ? saved.buses.split(",") : [];
+  $("buses").value = compatible(savedBuses) ? savedBuses.join(",") : saved && !saved.buses ? "" :
+    compatible(existing) ? existing.join(",") : compatible(prior) ? prior.join(",") : "";
+  $("context").value = saved?.context ?? "";
+  $("parallel").value = saved?.parallel ?? "";
+  $("drafting").value = saved?.drafting === "off" ? "off" : "default";
+  if (saved && (saved.context != null || saved.parallel != null || saved.drafting === "off")) $("load-settings").open = true;
   $("api-mode").checked = false;
   $("api-auth").value = "";
   $("api-auth-fields").hidden = true;
   validateLocalFile();
+}
+
+function rememberLoadSettings(options) {
+  if (!state.catalog || !options?.profile) return;
+  const buses = options.buses.split(",").map((bus) => bus.trim()).filter(Boolean)
+    .map((bus) => String(/^0x/i.test(bus) ? parseInt(bus, 16) : Number(bus))).join(",");
+  state.catalog.load_settings = { ...state.catalog.load_settings, [options.profile]: {
+    buses, context: options.context, parallel: options.parallel,
+    drafting: options.discover ? "default" : options.drafting } };
+}
+
+// Several profiles can share a title (a family on two card counts); then the card count tells them apart.
+function displayTitle(item) {
+  const shared = state.catalog?.profiles.some((other) => other !== item && other.title === item.title);
+  return shared ? `${item.title} (${countOf(gpusOf(item), "GPU")})` : item.title;
 }
 
 function updateSelection() {
@@ -196,12 +220,13 @@ function updateSelection() {
   const model = item?.entries[0];
   const detected = model?.detected;
   const manual = localFile.value.trim();
-  $("profile-title").textContent = item?.title || "Select a model profile";
-  $("profile-name").textContent = item ? `Selected profile · ${item.profile} · ${describe(item, false)}` : "";
+  $("profile-title").textContent = item ? displayTitle(item) : "Select a model profile";
+  $("profile-name").textContent = item ? `Profile ${item.profile} · ${item.source}` : "";
   $("launch").hidden = !item;
   localFile.placeholder = detected ? "Use the detected file" : "Paste a local .rad path";
   $("context").placeholder = model?.defaults["max-model-len"] || "Profile default";
   $("parallel").placeholder = model?.defaults["max-num-seqs"] || "Profile default";
+  $("engine-port").placeholder = state.status?.engine_port ? String(state.status.engine_port) : "Automatic";
   const bytes = manual ? verifiedBytes : model?.detected_bytes;
   const info = manual ? fileError || (manual === verifiedFile ? manual : "Checking file…") :
     detected || "No local copy detected.";
@@ -211,8 +236,16 @@ function updateSelection() {
   if (community) {
     $("model-info").textContent = `${community.file} from Hugging Face · ${community.bytes == null ? "size unknown" : fileSize(community.bytes)} · not on this PC yet`;
     $("model-info").classList.remove("error");
-    $("discover-choice-text").textContent = `${community.repo} · ${community.file}, loaded with ${item.title} (${item.profile}). Drafting is off.`;
+    $("discover-choice-text").textContent = `${community.repo} · ${community.file}, loaded with ${displayTitle(item)}. Drafting is off.`;
   }
+  // One plain line under the title; the profile name, file path and sources sit under Details and Model file.
+  const tp = gpusOf(item);
+  const where = community ? `${community.bytes == null ? "" : `${fileSize(community.bytes)} · `}from Hugging Face` :
+    manual ? `${bytes == null ? "" : `${fileSize(bytes)} · `}your file` :
+    detected ? `${bytes == null ? "" : `${fileSize(bytes)} · `}on this PC` :
+    `${item?.download_gib == null ? "" : `${item.download_gib} GiB · `}not downloaded`;
+  $("profile-summary").textContent = item ? [model.capability, countOf(tp, "GPU"), where].filter(Boolean).join(" · ") : "";
+  $("file-summary").textContent = `Model file · ${community ? "From Hugging Face" : manual ? "Your file" : detected ? "On this PC" : "Not downloaded"}`;
   $("discover-choice").hidden = !community;
   $("drafting").disabled = Boolean(community);
   if (community) $("drafting").value = "off";
@@ -249,7 +282,7 @@ function gpuLabel(card, bus, bytes) {
 function updateBusChoices() {
   const host = $("bus-options");
   const adapters = state.status?.adapters || [];
-  const needed = Number(selected()?.entries[0].defaults.tp || 1);
+  const needed = gpusOf(selected());
   const picked = pickedBuses();
   const discrete = adapters.filter((card) => !card.integrated);
   const capacity = (discrete.length ? discrete : adapters).length;
@@ -259,11 +292,13 @@ function updateBusChoices() {
     return card ? gpuLabel(card, bus, card.bytes) : `PCI bus ${bus}`;
   });
   $("selected-devices").textContent = labels.join(" / ") ||
-    (needed === 1 && discrete.length === 1 ? `Profile default · ${gpuLabel(discrete[0], discrete[0].bus, discrete[0].bytes)}`
-      : `GPU selection · Profile default (${countOf(needed, "GPU")})`);
+    (needed === 1 && discrete.length === 1 ? `Automatic · ${gpuLabel(discrete[0], discrete[0].bus, discrete[0].bytes)}`
+      : `GPU · Automatic (${countOf(needed, "GPU")})`);
   $("profile-fit").textContent = picked.length && needed !== picked.length ?
     `${description} Choose ${countOf(needed, "GPU")}, or clear the box to let Brilliance pick.` :
-    capacity && capacity < needed ? `${description} This PC reports fewer eligible adapters than the profile requires.` : description;
+    capacity && capacity < needed ? `${description} This PC reports fewer eligible adapters than the profile requires.` :
+    picked.length ? description :
+    `${description} With none picked, Brilliance uses the cards saved in Brilliance settings, or the first discrete GPUs.`;
   const fingerprint = JSON.stringify([adapters, picked]);
   if (host.dataset.devices === fingerprint) return;
   host.dataset.devices = fingerprint;
@@ -291,24 +326,38 @@ function updateButtons() {
   const manual = localFile.value.trim();
   const local = manual ? manual === verifiedFile : Boolean(item?.entries[0].detected);
   const community = Boolean(item && state.discover);
-  const review = community || Boolean(item?.downloads.length && !manual && !local);
-  const title = switchable && item.title === running.title ? `${item.title} (${item.profile})` : item?.title;
+  // A local model whose own files (a Looper adapter, drafter, weight sidecar or chat template) are not on
+  // this PC reviews a download of those files alone; with drafting off a drafter is not needed.
+  const missing = (item?.missing_companions || []).filter((file) => $("drafting").value !== "off" || file.kind !== "draft");
+  const review = community || Boolean(item?.downloads.length && !manual && (!local || missing.length));
+  const title = !item ? "" : switchable && item.title === running.title ? `${item.title} (${item.profile})` : displayTitle(item);
+  const needed = gpusOf(item);
+  const picked = pickedBuses();
+  const wrongCount = picked.length > 0 && picked.length !== needed;
+  const pipeline = Boolean(item?.pipeline);
   $("start").hidden = !item || review;
-  $("start").textContent = title ? `${switchable ? "Switch to" : "Load"} ${title}` : "Load model";
-  $("start").disabled = state.busy || estimatePending || !item || !local || !(status?.can_start || switchable);
+  const isRunning = Boolean(item && running && running.profile === item.profile && !manual && !community);
+  $("start").textContent = isRunning ? `${displayTitle(item)} is running` :
+    title ? `${switchable ? "Switch to" : "Load"} ${title}` : "Load model";
+  $("start").disabled = state.busy || estimatePending || !item || !local || !(status?.can_start || switchable) ||
+    wrongCount || pipeline;
   $("review-download").hidden = !review;
   $("review-download").textContent = community ? `Review download (untested) for ${state.discover.file}…` :
+    item && local && missing.length ? (missing.every((file) => file.kind === "adapter") ?
+      `Review the Looper adapter download for ${item.title}…` : `Review the download of ${item.title}’s missing files…`) :
     item ? `Review download for ${item.title}…` : "Review download…";
-  $("review-download").disabled = !review || state.busy || estimatePending || !status?.can_start;
+  $("review-download").disabled = !review || state.busy || estimatePending || !status?.can_start || wrongCount || pipeline;
   $("confirm-download").disabled = state.busy || estimatePending || !status?.can_start || !review || !reviewedDownload;
   $("cancel-download").disabled = state.busy || !status?.download?.can_cancel;
   $("stop").disabled = !status?.can_stop || state.busy;
   $("stop").hidden = !running || status.observe || (!status.can_stop && status.stage !== "stopping");
-  $("stop").textContent = `Stop ${running?.title || "Radiance"}`;
+  $("stop").textContent = `Stop ${running?.title || "model"}`;
   $("open-chat").hidden = !running?.chat_model;
-  $("open-chat").textContent = `Chat with ${running?.title || "Radiance"} in Desktop Sandbox`;
+  $("open-chat").textContent = `Chat with ${running?.title || "the model"}`;
   $("open-chat").disabled = state.busy;
-  $("load-blocked").textContent = switchable && local ? `Switching checks ${title} first, then stops ${running.title} before loading it.` :
+  $("load-blocked").textContent = pipeline ? "This is a pipeline profile (two GPU pairs). Start it with tools\\serve-pipe.ps1; Desktop can't load it." :
+    wrongCount ? `This profile runs on ${countOf(needed, "GPU")}. Choose ${countOf(needed, "GPU")} under GPU, or clear it.` :
+    switchable && local ? `Switching checks ${title} first, then stops ${running.title} before loading it.` :
     switchable && review ? `Stop ${running.title} to download and load this profile.` : "";
   displayMemoryEstimate(item, status);
 }
@@ -320,8 +369,8 @@ function renderCatalog() {
   if (state.filter === "local") {
     const files = (state.catalog?.local_models || []).filter((item) => item.path.toLowerCase().includes(search));
     for (const file of files) {
-      const match = state.catalog.profiles.find((item) =>
-        filename(item.entries[0].configured) === filename(file.name));
+      // The companion picks the profile that suits this PC when several use the file.
+      const match = state.catalog.profiles.find((item) => item.profile === file.profile);
       const row = button(catalog, "", () => {
         if (!match) return;
         setProfile(match.profile);
@@ -339,7 +388,8 @@ function renderCatalog() {
         row.dataset.file = file.path;
       }
       append(row, "strong", file.name);
-      append(row, "small", `${gib(file.bytes)} · ${file.path}`);
+      row.title = file.path;
+      append(row, "small", match ? `${gib(file.bytes)} · loads with ${displayTitle(match)}` : gib(file.bytes));
       if (row.disabled) append(row, "small", "No matching profile");
     }
     if (!files.length) append(catalog, "p", "No scanned model files match.", "hint");
@@ -379,7 +429,7 @@ function renderCatalog() {
     fitBadge(head, item.fit);
     append(row, "small", describe(item));
     if (item.fit?.state === "short" && item.fit.reason) append(row, "small", item.fit.reason, "fit-reason");
-    append(row, "small", item.profile, "profile-id");
+    if (item.pipeline) append(row, "small", "Pipeline profile: starts with tools\\serve-pipe.ps1, not from Desktop", "fit-reason");
   }
   if (!choices.length) {
     append(catalog, "p", state.filter === "detected" ?
@@ -636,6 +686,7 @@ function loadCatalog() {
       renderCatalog();
       updateSelection();
       renderFirstRun();
+      renderQuickLoad();
       document.dispatchEvent(new CustomEvent("brilliance:catalog", { detail: catalog }));
       if (savedProfile && remembered.path && !localFile.value) {
         localFile.value = remembered.path;
@@ -997,7 +1048,7 @@ function displayMemoryEstimate(item, status) {
   let blocked = "";
   if (state.discover) {
     blocked = "Estimates use local files. Download the Discover model first.";
-  } else if (item?.source !== "Built-in" || Number(entry?.defaults.tp || 1) !== 1 || !entry?.detected) {
+  } else if (item?.source !== "Built-in" || gpusOf(item) !== 1 || !entry?.detected) {
     blocked = "After you download this model, Brilliance can plan its exact GPU memory use.";
   } else if (options.model_path && (pathKey(options.model_path) !== pathKey(entry.detected) ||
       options.model_path !== verifiedFile)) {
@@ -1005,7 +1056,7 @@ function displayMemoryEstimate(item, status) {
   } else if (status?.active) {
     blocked = "Stop the running model to estimate GPU memory.";
   } else if (buses.length !== 1 || matching.length !== 1 || matching[0].integrated) {
-    blocked = "Select one discrete PCI bus in GPU selection.";
+    blocked = "Select one discrete PCI bus under GPU.";
   } else if (status?.estimating || estimatePending) {
     blocked = "Estimating GPU memory…";
   }
@@ -1137,6 +1188,7 @@ async function launch(download = false) {
   try {
     if (status.can_start) {
       await json("/api/launch", options);
+      rememberLoadSettings(options);
       // Statuses from before this launch (a poll already in flight) don't count for the first run.
       if (state.firstRun?.profile === item.profile) Object.assign(state.firstRun, { armed: true, after: status.generation });
       if (download) $("download").close();
@@ -1149,7 +1201,7 @@ async function launch(download = false) {
       const stopped = await json("/api/stop", { expected_generation: status.generation });
       switching = true;
       queuedSwitch = { options, generation: stopped.generation, title: item.title };
-      runningNotice(`Switching to ${item.title} after Radiance stops.`);
+      runningNotice(`Switching to ${item.title} after the current model stops.`);
     }
     await refresh(true);
   } catch (error) {
@@ -1168,9 +1220,10 @@ async function completeSwitch(status) {
   queuedSwitch = undefined;
   try {
     if (status.generation !== pending.generation || status.stage !== "idle" || !status.can_start) {
-      throw new Error(`Radiance did not finish stopping. Review the running server before switching to ${pending.title}.`);
+      throw new Error(`The current model did not finish stopping. Check Running model before switching to ${pending.title}.`);
     }
     await json("/api/launch", { ...pending.options, expected_generation: pending.generation });
+    rememberLoadSettings(pending.options);
     runningNotice("");
     await refresh(true);
   } catch (error) {
@@ -1219,7 +1272,7 @@ function displayObservedResources(status) {
     }
   }
   $("gpu-note").textContent = status.cards.length ? "" : status.ready ?
-    "Radiance did not report any GPU readings." : "GPU readings appear when Radiance is running.";
+    "The server did not report any GPU readings." : "GPU readings appear when a model is running.";
 }
 
 function displayDownload(download) {
@@ -1252,14 +1305,17 @@ function runningNotice(message, error = false) {
   output.hidden = !message;
   output.textContent = message;
   output.classList.toggle("error", error);
+  if (message) $("running-model").hidden = false;
 }
 
 function displayRunningServer(status, phase) {
   const active = status?.active;
   const title = active?.title;
-  $("running-identity").textContent = active ? [title || "Radiance server",
-    title && active.model && title !== active.model ? active.model : "", phase,
+  // The model's name and state; the served model ID and profile are the line's tooltip.
+  $("running-identity").textContent = active ? [title || "Model server", phase,
     status.client_api ? `Port ${active.port}` : ""].filter(Boolean).join(" · ") : phase;
+  $("running-identity").title = active ? [active.model && `Model ID ${active.model}`,
+    active.profile && `Profile ${active.profile}`].filter(Boolean).join(" · ") : "";
   const placement = (active?.devices || []).map((card) => {
     const held = active.model_vram[String(card.card)];
     return gpuLabel(card, pciBus(card.bdf), card.vram_bytes) +
@@ -1268,8 +1324,7 @@ function displayRunningServer(status, phase) {
   if (!placement.length && active?.requested_buses.length) {
     placement.push(`Requested PCI ${active.requested_buses.length === 1 ? "bus" : "buses"} ${active.requested_buses.join(", ")}`);
   }
-  const profile = active?.profile && active.profile !== active.model ? `Profile ${active.profile}` : "";
-  $("running-placement").textContent = [profile, placement.join(" / ")].filter(Boolean).join(" · ");
+  $("running-placement").textContent = placement.join(" / ");
   $("running-placement").hidden = !$("running-placement").textContent;
   $("held-term").hidden = !placement.some((line) => line.includes("held by model"));
   const monitor = active?.monitor || "";
@@ -1278,9 +1333,9 @@ function displayRunningServer(status, phase) {
   $("monitor-address").textContent = monitor;
   $("copy-monitor-key").hidden = active?.monitor_key !== "temporary" || !monitor;
   $("monitor-instructions").textContent = active?.monitor_key === "temporary" ?
-    "Copy this server’s temporary API key and paste it into the Radiance Fleet prompt in your browser." :
-    active?.monitor_key === "configured" ? "Enter your configured Radiance API key in the Fleet prompt in your browser." :
-      "Opens Radiance Fleet on this computer.";
+    "Copy this server’s temporary API key and paste it into the Fleet prompt in your browser." :
+    active?.monitor_key === "configured" ? "Enter your configured API key in the Fleet prompt in your browser." :
+      "Opens the server dashboard (Fleet) on this computer.";
   if (!monitor) $("monitor-access").open = false;
 }
 
@@ -1294,12 +1349,15 @@ function displayStatus(status) {
   displayDownload(status.download);
   const phases = { idle: "No model loaded", launching: "Launching", downloading: "Downloading",
     starting: "Loading model", loading: "Loading model", observing: "Connecting", ready: "Ready",
-    stopping: "Stopping", failed: "Radiance failed", unauthorized: "API key required",
-    unavailable: "Radiance unavailable", not_ready: "Model unavailable" };
+    stopping: "Stopping", failed: "Load failed", unauthorized: "API key required",
+    unavailable: "Server unavailable", not_ready: "Model unavailable" };
   const failed = ["failed", "unauthorized", "unavailable"].includes(status.stage);
   displayConnection(phases[status.stage] || "Unavailable");
   if (previous?.generation !== status.generation && !queuedSwitch) runningNotice("");
   displayRunningServer(status, phases[status.stage] || "Unavailable");
+  // With nothing loaded, loading or downloading, the rail already says "No model loaded": no empty band.
+  $("running-model").hidden = !status.active && !status.download && !status.observe && status.stage === "idle" &&
+    $("running-message").hidden;
   $("engine-port").placeholder = status.engine_port || "Launcher default";
   $("connection-dot").classList.toggle("ready", status.ready);
   $("connection-dot").classList.toggle("working", ["launching", "downloading", "starting", "loading", "stopping"].includes(status.stage));
@@ -1313,6 +1371,7 @@ function displayStatus(status) {
   $("open-chat").className = status.ready ? "primary" : "secondary";
   finishFirstRun(status);
   renderFirstRun();
+  renderQuickLoad();
   $("client-api").hidden = !status.client_api;
   $("client-base-url").textContent = status.client_api?.base_url || "";
   $("client-model-id").textContent = status.client_api?.model || "";
@@ -1336,7 +1395,7 @@ function displayStatus(status) {
 // A failed load names its cause in plain words when the log shows a known one (load_failures.py).
 function statusMessage(status) {
   const cause = status.stage === "failed" ? status.cause : null;
-  return cause ? `Radiance couldn't load the model. ${cause.summary} ${cause.next} The startup log below has the details.` :
+  return cause ? `Loading failed. ${cause.summary} ${cause.next} The startup log below has the details.` :
     status.message;
 }
 
@@ -1349,7 +1408,7 @@ function displayLoad(status) {
   $("load-progress").hidden = !loading;
   if (!loading) return;
   const progress = status.load_progress;
-  $("load-stage").textContent = loadPhases[progress?.phase] || "Starting Radiance";
+  $("load-stage").textContent = loadPhases[progress?.phase] || "Starting the model";
   const meter = $("load-meter");
   if (progress?.total_bytes) {
     meter.max = progress.total_bytes;
@@ -1402,18 +1461,45 @@ function renderFirstRun() {
     $("first-run-starter").dataset.profile = starter.profile;
   }
 }
-async function startFirstRun(name) {
+// Sandbox with nothing loaded but a model on this PC: one button loads it and opens the chat, without
+// a trip through Local Models. The profile is the one selected there (remembered across restarts), else the
+// smallest recommended model on this PC that fits.
+function quickLoadChoice() {
+  const status = state.status;
+  const profiles = state.catalog?.profiles || [];
+  if (!status || status.observe || status.active || !status.can_start || state.firstRun || !$("first-run").hidden) return null;
+  const usable = (item) => item && item.entries[0].detected && !item.pipeline && item.source !== "Custom" &&
+    item.fit?.state !== "short" && !item.entries[0].capability;
+  const current = selected();
+  if (usable(current)) return current;
+  return [...profiles].filter((item) => item.recommended && usable(item))
+    .sort((a, b) => (a.download_gib ?? Infinity) - (b.download_gib ?? Infinity))[0] || null;
+}
+function renderQuickLoad() {
+  const item = $("chat-open-models").hidden ? null : quickLoadChoice();
+  $("quick-load").hidden = !item;
+  $("chat-open-models").className = item || !$("first-run").hidden ? "secondary button-link" : "primary button-link";
+  $("chat-open-models").textContent = item ? "Choose another model" : "Go to Local Models";
+  if (!item) return;
+  $("quick-load-title").textContent = displayTitle(item);
+  const tp = gpusOf(item);
+  $("quick-load-facts").textContent = [`On this PC`, countOf(tp, "GPU"),
+    item.entries[0].detected_bytes == null ? "" : fileSize(item.entries[0].detected_bytes)].filter(Boolean).join(" · ");
+  $("quick-load-start").dataset.profile = item.profile;
+  $("quick-load-start").disabled = state.busy;
+}
+async function startFirstRun(name, stay = false) {
   if (state.busy) return;
-  location.hash = "models";
+  if (!stay) location.hash = "models";
   await loadCatalog();
   const item = state.catalog?.profiles.find((profile) => profile.profile === name);
-  if (!item || $("models").hidden) return;
+  if (!item || (!stay && $("models").hidden) || (stay && !item.entries[0].detected)) return;
   $("model-search").value = "";
   setFilter("all");
   setProfile(name);
   updateSelection();
   state.firstRun = { profile: name, armed: false };
-  $("profile-title").scrollIntoView({ block: "nearest" });
+  if (!stay) $("profile-title").scrollIntoView({ block: "nearest" });
   if (item.entries[0].detected) {
     // Already on this PC: load it once the memory estimate allows (up to 30 s), else leave Load to the user.
     for (let tries = 0; tries < 150 && $("start").disabled && state.status?.can_start; tries++) {
@@ -1461,6 +1547,7 @@ async function refresh(fresh = false) {
       $("connection-dot").classList.remove("ready", "working");
       $("observed-resources").hidden = true;
       displayRunningServer(null, "Desktop offline");
+      $("running-model").hidden = false;
       const saved = await preferences;
       displayEngineMessage(saved?.desktop ? "Brilliance Desktop is reconnecting. If it stays offline, close and reopen the app." :
         "The local companion is offline. Restart it, then reopen this page.", true);
@@ -1493,7 +1580,7 @@ $("discover-clear").addEventListener("click", () => {
   updateSelection();
 });
 $("api-mode").addEventListener("change", () => { $("api-auth-fields").hidden = !$("api-mode").checked; });
-$("buses").addEventListener("input", updateBusChoices);
+$("buses").addEventListener("input", () => { updateBusChoices(); updateButtons(); });
 $("launch").addEventListener("input", updateButtons);
 $("launch").addEventListener("change", updateButtons);
 $("estimate-memory").addEventListener("click", () => void estimateMemory());
@@ -1501,6 +1588,12 @@ $("model-search").addEventListener("input", renderCatalog);
 $("show-unfit").addEventListener("change", renderCatalog);
 $("first-run-start").addEventListener("click", (event) => void startFirstRun(event.currentTarget.dataset.profile));
 $("first-run-starter").addEventListener("click", (event) => void startFirstRun(event.currentTarget.dataset.profile));
+$("quick-load-start").addEventListener("click", async (event) => {
+  await startFirstRun(event.currentTarget.dataset.profile, true);
+  // A launch that was refused says why where the user is looking.
+  if (!state.firstRun && startup.textContent && !$("chat").hidden) displayEngineMessage(startup.textContent, true);
+  renderQuickLoad();
+});
 for (const filter of catalogFilters) filter.addEventListener("click", () => setFilter(filter.dataset.filter));
 $("browse").addEventListener("click", () => openPicker($("folder").value));
 $("folder").addEventListener("input", invalidateFolder);
@@ -1592,7 +1685,7 @@ $("open-chat").addEventListener("click", async () => {
   try {
     const chat = await json("/api/chat");
     if (chat.session && !chat.local) {
-      throw new Error("An external-provider chat is open. Use the model picker in Desktop Sandbox to choose Local Radiance when you’re ready.");
+      throw new Error("An external-provider chat is open. Use the model picker in Sandbox to choose Brilliance (local) when you’re ready.");
     }
     if (chat.session && (chat.model !== model || chat.engine_unavailable || chat.model_blocked)) {
       await json("/api/goose/chat-models", { session: chat.session, generation: chat.generation,
@@ -1628,7 +1721,7 @@ $("copy-monitor-key").addEventListener("click", async () => {
   try {
     const { key } = await json("/api/live-monitor", { action: "copy-key", generation });
     await navigator.clipboard.writeText(key);
-    runningNotice("API key copied. Paste it into the Radiance Fleet prompt.");
+    runningNotice("API key copied. Paste it into the Fleet prompt.");
   } catch (error) {
     runningNotice(errorText(error), true);
   }

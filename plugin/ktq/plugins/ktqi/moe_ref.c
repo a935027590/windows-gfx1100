@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Dylan Johnston, keptn42, and the radiance contributors
+ * Derived from Dyluhn/radiance-exl3, modified for KTQ. */
 /* moe_ref.c -- the host reference of moe_ktq_gate_up / moe_ktq_down over ktqi experts (include/ktqi_moe_abi.h is the
  * contract, step for step). Written to be read: one row at a time, an expert's weight decoded once a launch by the
  * oracle (common/ktqi_decode.h -- the ONE host codebook hook: ktqi_decode_what_rows), f32 sums in ascending index
@@ -19,6 +22,7 @@ static uint16_t f2h(float f)    { return rad_f32_to_f16(f); }
 static uint16_t f2bf(float f) {
     uint32_t u;
     memcpy(&u, &f, 4);
+    if ((u & 0x7FFFFFFFu) > 0x7F800000u) return (uint16_t)((u >> 16) | 0x0040u);
     return (uint16_t)((u + 0x7FFFu + ((u >> 16) & 1u)) >> 16);
 }
 
@@ -86,21 +90,26 @@ int ktqi_moe_ref_launch(const RadArgs* a, int op) {
     const RadTensor* y = rad_arg_in(a, at->y);
     const RadTensor* ts = rad_arg_in(a, at->sorted);
     const RadTensor* to = rad_arg_in(a, at->offset);
-    const RadTensor* tab[2][KTQI_MP_N];
+    const RadTensor* tab[4][KTQI_MP_N];
     if (!x || !y || !ts || !to) return RAD_E_INVAL;
-    const int gate_up = op == KTQI_MOE_GATE_UP;
+    const int gate_up = op == KTQI_MOE_GATE_UP || op == KTQI_MOE_GATE_UP4;
     const int is_up = op == KTQI_MOE_UP;
+    const int mod4 = op == KTQI_MOE_GATE_UP4 || op == KTQI_MOE_DOWN4;
     const int tok_in = gate_up || is_up;
     int n_odd = 0, n_want = 0;
-    for (int c = 0; c < 2; ++c)
+    for (int c = 0; c < 4; ++c)
         for (int p = 0; p < KTQI_MP_N; ++p) {
             tab[c][p] = at->plane[c][p] >= 0 ? rad_arg_in(a, at->plane[c][p]) : 0;
             if (at->plane[c][p] < 0 || p == KTQI_MP_DN_SUH) continue;
-            if (c == 0 && !tab[c][p]) return RAD_E_INVAL;
-            if (c == 1) { ++n_want; n_odd += tab[c][p] != 0; }
+            if (mod4) {
+                if (!tab[c][p]) return RAD_E_INVAL;
+            } else {
+                if (c == 0 && !tab[c][p]) return RAD_E_INVAL;
+                if (c == 1) { ++n_want; n_odd += tab[c][p] != 0; }
+            }
         }
-    if (n_odd != 0 && n_odd != n_want) return RAD_E_INVAL;   /* the odd tables: all or none */
-    const int n_class = n_odd ? 2 : 1;
+    if (!mod4 && n_odd != 0 && n_odd != n_want) return RAD_E_INVAL;   /* the odd tables: all or none */
+    const int n_class = mod4 ? 4 : (n_odd ? 2 : 1);
     if (tok_in && g.h_rot)
         for (int c = 0; c < n_class; ++c)
             if (!tab[c][KTQI_MP_DN_SUH]) return RAD_E_INVAL;
@@ -117,13 +126,15 @@ int ktqi_moe_ref_launch(const RadArgs* a, int op) {
     if (!tok_in && xrows < T) return RAD_E_SHAPE;
     const int32_t* tok = (const int32_t*)ts->data;
     const int32_t* off = (const int32_t*)to->data;
-    for (int c = 0; c < n_class; ++c)
+    for (int c = 0; c < n_class; ++c) {
+        const int64_t Nc = g.N_q[c], Kc = g.K_q[c], yc = gate_up ? Nc / 2 : Nc;
         for (int p = 0; p < KTQI_MP_N; ++p) {
             if (!tab[c][p] || (p == KTQI_MP_DN_SUH && !g.h_rot)) continue;
             if (ktqi_moe_class_entries(g.n_expert, n_class, c) == 0) continue;   /* a class of no experts: never read */
-            rc = check_table(tab[c][p], p, g.N, g.K, g.y_cols, g.m, ktqi_moe_class_entries(g.n_expert, n_class, c));
+            rc = check_table(tab[c][p], p, Nc, Kc, yc, g.m, ktqi_moe_class_entries(g.n_expert, n_class, c));
             if (rc != RAD_OK) return rc;
         }
+    }
     if (off[0] < 0 || off[g.n_expert] > T) return RAD_E_SHAPE;
     for (int64_t e = 0; e < g.n_expert; ++e)
         if (off[e + 1] < off[e]) return RAD_E_SHAPE;
@@ -131,22 +142,23 @@ int ktqi_moe_ref_launch(const RadArgs* a, int op) {
         for (int64_t i = off[0]; i < off[g.n_expert]; ++i)
             if (tok[i] >= 0 && tok[i] / g.top_k >= xrows) return RAD_E_SHAPE;
 
-    const int64_t N = g.N, K = g.K, W = g.y_cols;
-    float* what = (float*)malloc((size_t)N * K * 4);
-    float* xf = (float*)malloc((size_t)K * 4);
-    float* xr = (float*)malloc((size_t)K * 4);
-    float* acc = (float*)malloc((size_t)N * 4);
-    float* hv = (float*)malloc((size_t)W * 4);
+    const int64_t N_max = g.N, K_max = g.K, W_max = g.y_cols;
+    float* what = (float*)malloc((size_t)N_max * K_max * 4);
+    float* xf = (float*)malloc((size_t)K_max * 4);
+    float* xr = (float*)malloc((size_t)K_max * 4);
+    float* acc = (float*)malloc((size_t)N_max * 4);
+    float* hv = (float*)malloc((size_t)W_max * 4);
     if (!what || !xf || !xr || !acc || !hv) { free(what); free(xf); free(xr); free(acc); free(hv); return RAD_E_NOMEM; }
     const size_t ob = 2;   /* f16 h, bf16 y: two bytes either way */
-    /* rows no expert owns */
-    for (int64_t i = 0; i < T; ++i)
-        if (i < off[0] || i >= off[g.n_expert] || tok[i] < 0) memset((uint16_t*)y->data + i * yp, 0, (size_t)W * ob);
+    /* rows no expert in this cohort owns (rows < off[0] belong to earlier cohorts) */
+    for (int64_t i = off[0]; i < T; ++i)
+        if (i >= off[g.n_expert] || tok[i] < 0) memset((uint16_t*)y->data + i * yp, 0, (size_t)W_max * ob);
     rc = RAD_OK;
     for (int64_t e = 0; e < g.n_expert && rc == RAD_OK; ++e) {
         if (off[e + 1] == off[e]) continue;
         const int c = (int)(e % n_class);
         const int64_t j = e / n_class;
+        const int64_t N = g.N_q[c], K = g.K_q[c], W = gate_up ? N / 2 : N;
         KtqiView v;
         memset(&v, 0, sizeof v);
         v.rows = N;
@@ -216,3 +228,5 @@ int ktqi_moe_ref_launch(const RadArgs* a, int op) {
 int ktqi_moe_ref_gate_up(const RadArgs* a, RadStream s) { (void)s; return ktqi_moe_ref_launch(a, KTQI_MOE_GATE_UP); }
 int ktqi_moe_ref_down(const RadArgs* a, RadStream s) { (void)s; return ktqi_moe_ref_launch(a, KTQI_MOE_DOWN); }
 int ktqi_moe_ref_up(const RadArgs* a, RadStream s) { (void)s; return ktqi_moe_ref_launch(a, KTQI_MOE_UP); }
+int ktqi_moe_ref_gate_up4(const RadArgs* a, RadStream s) { (void)s; return ktqi_moe_ref_launch(a, KTQI_MOE_GATE_UP4); }
+int ktqi_moe_ref_down4(const RadArgs* a, RadStream s) { (void)s; return ktqi_moe_ref_launch(a, KTQI_MOE_DOWN4); }

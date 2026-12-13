@@ -1250,7 +1250,8 @@ private:
     /* The pipeline-parallel prototype (RADIANCE_PIPE_STAGE): this engine's role -- 0 none, 1 the
      * first stage, which takes the last stage's tokens in place of its own, 2 the last, which
      * gives them -- looked for at the first step with a logit row; negative when it cannot serve
-     * one. */
+     * one. pipe_is_first_stage() parses RADIANCE_PIPE_STAGE without opening the token relay. */
+    static bool pipe_is_first_stage();  // PP2XTP2: hugypufy
     int  pipe_role();  // PP2XTP2: hugypufy
     int                         pipe_role_ = -1;
     std::unique_ptr<PipeTokens> pipe_tok_;
@@ -1616,6 +1617,10 @@ private:
     /* Brilliance: every other process's use of each rank's card when the budget read it (plan()),
      * rank order; the settle check compares a later reading with it (mem/vram_others.h). */
     std::vector<VramHolders> vram_others_read_;
+    /* Brilliance (issue #22): per rank, what other processes held beyond the card's free reading at
+     * the budget read (vram_held_call), which the budget counted as already held. The settle check
+     * takes the same figure, read again, off the card's free reading. */
+    std::vector<int64_t> vram_hidden_;
     /* Linear-state snapshot store: pinned host memory (or NVMe sparse file with a 2-slot pinned
      * staging ring when --checkpoint-dir is set), --checkpoint-slots slots, each holding every
      * rank's shard of one snapshot (KVManager::set_checkpoint_store). Off the card because no

@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqi_pin.h -- test pins: the forms a served engine does not select by itself at a given shape, reachable from the
  * device tests and benches, which compare each fast form with the form it replaces on the same weight.
  *

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance arch/bailing_hybrid and kernels/libr4d (v2.9.0), modified for KTQ.
 /* rad_block_bailing_mtp_ktq.h -- Ling-3.0 serial MTP draft head over KTQ layers.
  *
  * Derived from arch/common/rad_block_glm_mtp.h: keeps enorm, hnorm, eh_proj, final_layernorm,
@@ -21,7 +24,7 @@ using namespace rad::ktq;
 
 struct BailingMtpKtq {
     struct Wire {
-        rad_buf final_hidden = 0, logits = 0;
+        rad_buf final_hidden = 0, logits = 0, logits_span = 0;
         rad_weight token = 0;
         rad_weight tok_suh = 0, tok_svh = 0;
         int tok_m = 0, tok_cb = 0, tok_r16 = 0;
@@ -39,7 +42,7 @@ struct BailingMtpKtq {
     Geom g{};
     Wire w{};
     bool head_sharded = false;
-    rad_buf x = 0, hidden = 0, embedding = 0, concat = 0;
+    rad_buf x = 0, hidden = 0, embedding = 0, concat = 0, logits_span = 0;
     rad_buf didx = 0, dval = 0, dpairs = 0, dgath = 0;
     rad_buf couple_draws = 0, couple_state = 0;
     rad_weight en = 0, hn = 0, norm = 0;
@@ -47,6 +50,8 @@ struct BailingMtpKtq {
     rad_op op_prev = 0, op_embed = 0, op_embed_ar = 0, op_en = 0, op_hn = 0, op_eh = 0;
     rad_op op_residual = 0, op_select = 0, op_back = 0;
     rad_op op_add = 0, op_addnorm = 0, op_arn = 0, op_norm = 0, op_head = 0;
+    rad_op op_head_span = 0, op_head_gather = 0;
+    int64_t head_span_rows = 0;
     rad_op op_dtopk = 0, op_dgather = 0, op_dmerge = 0;
     rad_op op_couple[RAD_MTP_COUPLE_MAX_ROUNDS] = {};
     MediaRows mrows{};
@@ -77,8 +82,6 @@ struct BailingMtpKtq {
                                       grp_layer(layer), 0, nullptr, &wt_eh, g.world));
         if (!x || !hidden || !embedding || !concat || !en || !hn || !norm)
             return RAD_E_INVAL;
-        /* The serial history pass gathers every trunk row. Only the selected proposal rows
-         * go through the draft head, so the logit limit does not bound this gather. */
         op_prev = rw(b,
                      RAD_OP(b, "gather_rows",
                             RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", E),
@@ -166,6 +169,34 @@ struct BailingMtpKtq {
                          { hidden }, { w.logits });
         }
         if (!op_norm || !op_head || (delta && !op_add)) return RAD_E_INVAL;
+        op_head_span = op_head_gather = 0;
+        head_span_rows = 0;
+        logits_span = 0;
+        if (w.head->is_ktqi && w.head->replicated && w.head->r16 && g.world > 1 &&
+            rad_op_declared(b, "all_gather")) {
+            const int64_t V = w.head_vocab, Vr = V / g.world;
+            if (V % (128 * g.world) == 0 && (Vr / 8) % 4 == 0) {
+                const int64_t rows = std::min<int64_t>(head_max, KTQI_SPAN_MAX_ROWS);
+                logits_span = w.logits_span
+                    ? w.logits_span
+                    : decl_b(b, nm.f("mtp.logits_span"), RAD_F32, { rows, Vr });
+                if (!logits_span) return RAD_E_INVAL;
+                op_head_span = decl_ktq_proj_span(b, rows, Vr, width, *w.head, g.rank * Vr, V,
+                                                  hidden, logits_span);
+                op_head_gather = rw(b, RAD_OP(b, "all_gather",
+                                              RAD_PARAMS(RAD_INT("world_size", g.world),
+                                                         RAD_RANGE("numel", Vr, rows * Vr),
+                                                         RAD_STR("dtype", "f32"),
+                                                         RAD_INT("row", Vr / 8)),
+                                              RAD_NOWEIGHTS),
+                                    { logits_span }, { w.logits });
+                if (op_head_span && op_head_gather && rad_op_resolved(b, op_head_span) &&
+                    rad_op_resolved(b, op_head_gather))
+                    head_span_rows = rows;
+                else
+                    op_head_span = op_head_gather = 0;
+            }
+        }
         head_sharded = g.world > 1 && !w.head->replicated;
         if (w.coupled) {
             if (g.max_spec < 1 || g.max_spec > RAD_MTP_COUPLE_MAX_ROUNDS) {
@@ -307,7 +338,13 @@ struct BailingMtpKtq {
                 RAD_ISSUE_N(c, op_add, L, brows(x, L), brows(delta, L), brows(x, L));
             RAD_ISSUE_N(c, op_norm, L, brows(x, L), RAD_W(norm), brows(hidden, L));
         }
-        issue_ktq_proj(c, op_head, L, *w.head, hidden, w.logits);
+        if (op_head_span && L <= head_span_rows) {
+            const int64_t Vr = w.head_vocab / g.world;
+            issue_ktq_proj(c, op_head_span, L, *w.head, hidden, logits_span);
+            RAD_ISSUE_N(c, op_head_gather, L * Vr, brows(logits_span, L), brows(w.logits, L));
+        } else {
+            issue_ktq_proj(c, op_head, L, *w.head, hidden, w.logits);
+        }
         if (w.coupled) {
             if (head_sharded) {
                 RAD_ISSUE_N(c, op_dtopk, L, brows(w.logits, L), brows(didx, L), brows(dval, L),

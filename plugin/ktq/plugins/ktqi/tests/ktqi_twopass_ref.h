@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors */
 /* ktqi_twopass_ref.h -- the C reference of ktqi's two-pass prefill planes (ktqi_a8.h): plain C99, slow and readable,
  * every byte a device pass writes defined here from the oracle (common/ktqi_decode.h). Used by the host test
  * (tests/ktqi_twopass_host_test.c) and the device test (tests/test_twopass.hip), which compares the device's scratch

@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqi_a8_dev.h -- what ktqi's host side (nt.c) hands the two-pass paths' device side: the A8 path (ktqi_a8_prep.hip,
  * ktqi_a8_gemm.hip; ktqi_a8.h): one plain argument block, passed by value (< 768 B), and their launches. No radiance
  * types cross this line. */
@@ -39,7 +42,8 @@ typedef struct KtqiA8Args {
 /* ktqi_actq (AQ): x [M, K] for up to six consumers' input scales s[i] -> out, packed per row as [planes][K] int8 then
  * [planes][K / 128] f32 (out_ld bytes a row) -- each plane the A8 path's own a8g128 quantisation (ktqi_a8_actq) of x,
  * or of the producer stage `pre` (KTQI_AQ_PRE_*, ktqi_abi.h) applied to x: rmsnorm (gain g, eps, wadd), silu_mul /
- * gelu_mul (x [M, 2K], gate first), mul / sigmoid_mul (x and x2); its bf16 value also to h when h is set. */
+ * gelu_mul / swiglu_clamped (x [M, 2K], gate first; swiglu_clamped uses limit), mul / sigmoid_mul (x and x2); its
+ * bf16 value also to h when h is set. */
 typedef struct KtqiAqArgs {
     const void*  x;          /* [M][x_pitch] f16 | bf16 (bf16 for every pre but none) */
     const void*  s[6];       /* f16 [K] each, up to KTQI_AQ_MAX_PLANES (6) planes */
@@ -48,7 +52,7 @@ typedef struct KtqiAqArgs {
     const void*  g;          /* pre rmsnorm: the gain, f32 (g_f32) | bf16 [K] */
     void*        h;          /* optional: bf16 [M][h_pitch], the pre stage's value */
     int64_t      x_pitch, out_ld, x2_pitch, h_pitch;
-    float        eps, wadd;
+    float        eps, wadd, limit;
     int32_t      M, K, planes, x_bf16, pre, g_f32;
     int32_t      form;       /* KTQI_AQ_FORM_* (ktqi_abi.h): int8 planes, or xb (the mad GEMV's rows; version 4) */
     int32_t      chain;      /* ABI 48 kernel chaining (1: emit r4dchain forms at decode/verify heights) */
@@ -58,6 +62,13 @@ typedef struct KtqiAqArgs {
     void*        xo;
     int64_t      res_pitch, xo_pitch;
     unsigned*    rctr;
+    int32_t      psplit;     /* pre rmsnorm: a wave a (block, plane) instead of a block's every plane (set by ktqi_aq_actq) */
+    /* version 10, pre rmsnorm + res = 1: optional post-norm gain gp ([K] bf16 | f32) applied to res before adding
+     * to x, and optional layer scalar scl ([1] bf16 | f32) applied to the residual sum before storing xo and norming. */
+    const void*  gp;
+    const void*  scl;
+    int32_t      gp_f32;
+    int32_t      scl_f32;
 } KtqiAqArgs;
 int ktqi_aq_actq(const KtqiAqArgs* a, void* stream);
 

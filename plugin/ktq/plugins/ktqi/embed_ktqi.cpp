@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ.
 /* embed_ktqi.cpp -- the embed_ktqi schema, shape and layout hooks, operand reader and host row (embed_ktqi.h). */
 #include "embed_ktqi.h"
 #include "ktq_decode.h"
@@ -120,18 +123,24 @@ int embed_ktqi_args(const RadArgs* a, EmbedKtqiCall* o) {
     const RadTensor* sv = rad_arg_in(a, EMBED_KTQI_SVH);
     const RadTensor* x  = rad_arg_in(a, EMBED_KTQI_X);
     if (!tk || !r || !su || !sv || !x) return RAD_E_INVAL;
+    if (!tk->data || !r->data || !su->data || !sv->data || !x->data) return RAD_E_INVAL;
     if (tk->dtype != RAD_I32 || r->dtype != RAD_U32 || su->dtype != RAD_F16 || sv->dtype != RAD_F16 ||
         x->dtype != RAD_BF16)
         return RAD_E_DTYPE;
+    if (!rad_tensor_is_contiguous(tk) || !rad_tensor_is_contiguous(su) || !rad_tensor_is_contiguous(sv))
+        return RAD_E_STRIDE;
     int64_t M = 1;   /* tokens: [M] or [M, 1] */
     for (uint32_t i = 0; i < tk->rank; ++i) M *= tk->shape[i];
+    if (M < 0) return RAD_E_SHAPE;
     const int64_t rw = ktqi_row_words(g.ne, g.m);
     if (r->rank != 2 || r->shape[0] != g.nv / 16 || r->shape[1] != rw || !rad_tensor_is_contiguous(r))
         return RAD_E_SHAPE;
     if (rad_tensor_numel(su) != g.ne || rad_tensor_numel(sv) != g.nv) return RAD_E_SHAPE;
-    if (x->rank < 2 || x->shape[0] < M || x->shape[x->rank - 1] * (x->rank == 3 ? x->shape[1] : 1) != g.ne ||
-        x->stride[x->rank - 1] != 1)
+    if (x->rank < 2 || x->rank > 3 || x->shape[0] < M ||
+        x->shape[x->rank - 1] * (x->rank == 3 ? x->shape[1] : 1) != g.ne)
         return RAD_E_SHAPE;
+    if (x->stride[x->rank - 1] != 1 || (x->rank == 3 && x->stride[1] != x->shape[2]) || x->stride[0] < g.ne)
+        return RAD_E_STRIDE;
     o->tokens = (const int32_t*)tk->data;
     o->record = (const uint32_t*)r->data;
     o->row_words = rw;

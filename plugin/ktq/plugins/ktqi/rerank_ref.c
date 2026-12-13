@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* rerank_ref.c -- ktqi_rerank's host reference (include/ktqi_rerank.h): the device row's values bit for bit, from the
  * container's record through the oracle's decode (ktqimport/common/ktqi_decode.c). Slow and plain on purpose; build
  * with -ffp-contract=off (every multiply-add below that should fuse is an explicit fmaf, as on the device). */

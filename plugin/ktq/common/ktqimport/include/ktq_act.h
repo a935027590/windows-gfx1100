@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Hero422, keptn42, and the radiance contributors */
 /* ktq_act.h -- per-weight activation mode of the dense KTQ linear: how a weight's GEMM input is fed to the
  * kernel. Header-only C.
  *

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
 /* embed_ktqi_test.cpp -- the host check for embed_ktqi (embed_ktqi.h).
  *
  * Random ktqi tables (every codebook; integer, fractional and sub-1 rates; natural and R16 row order), every token

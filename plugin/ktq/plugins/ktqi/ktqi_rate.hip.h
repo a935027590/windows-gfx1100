@@ -1,8 +1,11 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 // ktqi_rate.hip.h -- the rate policies of ktqi's kernels: how a lane finds and decodes its fragment of one tile at
 // rate m / 16 in codebook CB. The kernels (ktqi_nt.hip.h) take one as a template parameter R:
 //   R::CBV              the codebook (the rate-free kernels are instantiated once a codebook translation unit)
 //   R::NW               words a run of four positions reads (2 or 3)
-//   R::K4               the K = 4 three-load form applies (integer K 4 only)
+//   R::K4               the three-load shared-word form applies (integer K = 4 and K = 5)
 //   R::words(m)         u32 a tile (a constant for integer K, so the addressing folds)
 //   R(lane, m)          the lane's plan: woff[2][NW] (word indices), the decode's state
 //   decode(w)           the lane's v8h A fragment from its words w[run][x] = tile word woff[run][x]
@@ -117,8 +120,10 @@ template <int BITS, int CB>
 struct RateInt {
   static constexpr int CBV = CB;
   static constexpr int NW = Plan<BITS>::NW;
-  static constexpr bool K4 = BITS == 4;
+  // Both K=4 and K=5 satisfy woff[0][1] == woff[1][0] for all 32 lanes (3 distinct b32 loads per tile).
+  static constexpr bool K4 = (BITS == 4 || BITS == 5);
   static constexpr bool JOIN = false;
+  static constexpr bool JOIN3 = false;
   static constexpr bool FRAC = false;
   static constexpr bool SUB1 = false;
   static __device__ __forceinline__ constexpr int words(int) { return Plan<BITS>::WORDS; }
@@ -179,11 +184,13 @@ struct RateInt {
 // see through, so the GEMV issued four loads a tile where integer K1 / K2 issue two.
 template <int CB, int MODE, bool JOIN_ = false>
 struct RateFrac {
-  static_assert(!JOIN_ || MODE == 0, "JOIN: KA >= 1 (no sub-1 e3 wrap) with two words a run; the caller keeps KA <= 3");
+  static_assert(!JOIN_ || MODE == 0 || MODE == 2,
+                "JOIN: MODE 0 (KA 1..3, 3 loads) or MODE 2 (m=86..126, 5 loads)");
   static constexpr int CBV = CB;
   static constexpr int NW = MODE == 2 ? 3 : 2;
   static constexpr bool K4 = false;
-  static constexpr bool JOIN = JOIN_;
+  static constexpr bool JOIN = (MODE == 0 && JOIN_);
+  static constexpr bool JOIN3 = (MODE == 2 && JOIN_);
   static constexpr bool FRAC = true;
   static constexpr bool SUB1 = MODE == 1;   // the sub-1 plan (K0.125-0.875): salts, two words a run
   static __device__ __forceinline__ int words(int m) { return m / 2; }
@@ -191,7 +198,7 @@ struct RateFrac {
   // pairs (0, 1), (2, 3) (MODE 1; 0 otherwise)
   int woff[2][NW];
   unsigned shift[2], off[2][3], xp[2][2];
-  bool jsel;   // JOIN: de0 = de1 - 1 (run 0's second word is run 1's first), else de0 = de1 (run 1's second)
+  bool jsel;   // JOIN: de1 != de0; JOIN3: de1 - de0 == 1 (w[0][2] == jsel ? w[1][1] : w[1][0])
   __device__ __forceinline__ RateFrac(int lane, int m) {
     // the lane's four dwords (and the salts at sub-1), read once
     const uint4 e = *(const uint4*)ktqi_plan_tab.e[m >> 1][lane];
@@ -212,7 +219,11 @@ struct RateFrac {
       xp[r][0] = xv[2 * r];
       xp[r][1] = xv[2 * r + 1];
     }
-    jsel = ((ev[2] >> 16) & 0xFFu) != ((ev[0] >> 16) & 0xFFu);   // de1 != de0 (woff[r][NW - 1] = de, never wrapped)
+    if constexpr (JOIN3) {
+      jsel = ((((ev[2] >> 16) & 0xFFu) - ((ev[0] >> 16) & 0xFFu)) == 1u);
+    } else {
+      jsel = ((ev[2] >> 16) & 0xFFu) != ((ev[0] >> 16) & 0xFFu);   // de1 != de0 (woff[r][NW - 1] = de, never wrapped)
+    }
   }
   // The run's four states as the packed pairs the hash takes: p01 = s0 | s1 << 16, p23 = s2 | s3 << 16 (fractional K).
   // State i is the 16 bits at off[i] of the window ending at e3: lo (32 bits) at KA <= 4, {hi, lo} (64) at KA 5..7 (off up
@@ -248,9 +259,12 @@ struct RateFrac {
       const unsigned lo = __builtin_amdgcn_alignbit(w[NW - 2], w[NW - 1], shift[r]);
       unsigned st[4];
       if constexpr (MODE == 2) {
+        // For m=86..126, off[1] <= 16 and off[2] <= 16 across all 32 lanes (host-checked in ktqi_plan_tab_test.cpp),
+        // so st[1] and st[2] extract directly from lo via single-instruction v_bfe_u32 without waiting on hi.
         const unsigned hi = __builtin_amdgcn_alignbit(w[0], w[1], shift[r]);
-#pragma unroll
-        for (int i = 0; i < 3; i++) st[i] = __builtin_amdgcn_alignbit(hi, lo, off[r][i]) & 0xFFFFu;
+        st[0] = __builtin_amdgcn_ubfe(__builtin_amdgcn_alignbit(hi, lo, off[r][0]), 0, 16);
+        st[1] = __builtin_amdgcn_ubfe(lo, off[r][1], 16);
+        st[2] = __builtin_amdgcn_ubfe(lo, off[r][2], 16);
       } else {
 #pragma unroll
         for (int i = 0; i < 3; i++) st[i] = __builtin_amdgcn_ubfe(lo, off[r][i], 16);
@@ -264,23 +278,30 @@ struct RateFrac {
       hash_p(p23, h[2], h[3]);
     }
   }
-  // mad: the eight masked hashes in element order (the byte-sum GEMV). JOIN: run 0's second word picked here, at use,
+  __device__ __forceinline__ void hashes_run(const unsigned (&w)[2][NW], int r, unsigned (&hr)[4]) const {
+    if constexpr (JOIN) {
+      if (r == 0) {
+        const unsigned w0[2] = {w[0][0], jsel ? w[1][0] : w[1][1]};
+        hashes(w0, 0, hr);
+        return;
+      }
+    } else if constexpr (JOIN3) {
+      if (r == 0) {
+        const unsigned w0[3] = {w[0][0], w[0][1], jsel ? w[1][1] : w[1][0]};
+        hashes(w0, 0, hr);
+        return;
+      }
+    }
+    hashes(w[r], r, hr);
+  }
+  // mad: the eight masked hashes in element order (the byte-sum GEMV). JOIN/JOIN3: shared word picked at use,
   // so the kernel's loads stay in flight until then.
   __device__ __forceinline__ void madh(const unsigned (&w)[2][NW], unsigned (&h)[8]) const {
     static_assert(CB == KTQI_DEV_CB_MAD, "madh is mad's");
 #pragma unroll
     for (int r = 0; r < 2; r++) {
       unsigned hr[4];
-      if constexpr (JOIN) {
-        if (r == 0) {
-          const unsigned w0[2] = {w[0][0], jsel ? w[1][0] : w[1][1]};
-          hashes(w0, 0, hr);
-        } else {
-          hashes(w[1], 1, hr);
-        }
-      } else {
-        hashes(w[r], r, hr);
-      }
+      hashes_run(w, r, hr);
       ktqi_madh_put(hr, r, h);
     }
   }
@@ -288,24 +309,22 @@ struct RateFrac {
   template <bool Q = false>
   __device__ __forceinline__ v8h decode(const unsigned (&w)[2][NW]) const {
     static_assert(!Q || CB == KTQI_DEV_CB_MAD, "DQ is mad's");
-    static_assert(!JOIN, "JOIN plans serve madh only");
     v4u xu;
 #pragma unroll
     for (int r = 0; r < 2; r++) {
       unsigned h[4];
-      hashes(w[r], r, h);
+      hashes_run(w, r, h);
       xu[r] = ktqi_fin16x<CB, Q>(h[0], h[1]);
       xu[2 + r] = ktqi_fin16x<CB, Q>(h[2], h[3]);
     }
     return __builtin_bit_cast(v8h, xu);
   }
   __device__ __forceinline__ void decode8(const unsigned (&w)[2][NW], unsigned (&d)[2]) const {
-    static_assert(!JOIN, "JOIN plans serve madh only");
     unsigned p[4];
 #pragma unroll
     for (int r = 0; r < 2; r++) {
       unsigned h[4];
-      hashes(w[r], r, h);
+      hashes_run(w, r, h);
       p[r] = ktqi_fin8<CB>(h[0], h[1]);
       p[2 + r] = ktqi_fin8<CB>(h[2], h[3]);
     }

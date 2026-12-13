@@ -47,7 +47,7 @@ class ReadinessTests(unittest.TestCase):
                     self.assertEqual(status["stage"], expected)
                     self.assertFalse(status["ready"])
                     self.assertEqual(status["models"], [])
-                    with self.assertRaisesRegex(ValueError, "no longer served"):
+                    with self.assertRaisesRegex(ValueError, "no longer loaded"):
                         app.chat_session("tiny")
             app.read_engine = Mock(return_value={"data": [{"id": "tiny", "state": "resident"},
                                                          {"id": "slow", "state": "loading"}]})
@@ -763,7 +763,7 @@ class MemoryEstimateTests(unittest.TestCase):
                 ({"context": True}, "Context tokens"),
                 ({"parallel": 0}, "Parallel requests"),
                 ({"buses": ""}, "explicitly"),
-                ({"buses": "3,9"}, "explicitly"),
+                ({"buses": "3,9"}, "runs on 1 GPU"),
                 ({"generation": 1}, "generation changed"),
                 ({"confirmation": "download"}, "only local"),
             ):
@@ -783,9 +783,9 @@ class MemoryEstimateTests(unittest.TestCase):
                           "poll.return_value": None})
         with self.assertRaisesRegex(ValueError, "waiting for the driver"):
             self.run_with_fixture(lambda *_a, **_kw: process)
-        with self.assertRaisesRegex(ValueError, "estimation to finish"):
+        with self.assertRaisesRegex(ValueError, "estimate to finish"):
             self.app.queue_benchmark({})
-        with self.assertRaisesRegex(ValueError, "estimation to finish"):
+        with self.assertRaisesRegex(ValueError, "estimate to finish"):
             self.app.start({"profile": "tiny"})
         self.app.benchmarks.enqueue.assert_not_called()
         process.poll.return_value = 124
@@ -913,6 +913,111 @@ class LocalPathTests(unittest.TestCase):
                     self.assertEqual(Path(env["AMD_COMGR_CACHE_DIR"]), user / "cache/comgr")
                     self.assertEqual(Path(env["PSModuleAnalysisCachePath"]), user / "cache/powershell-module-analysis")
                     self.assertEqual(env.get("USERPROFILE"), os.environ.get("USERPROFILE"))
+
+    def test_a_missing_looper_adapter_is_reviewed_alone_and_found_by_its_repository(self):
+        """plugload-2612: a Looper profile whose model is here and whose adapter is not offers the adapter's
+        download alone (serve.ps1 -Model with -Fetch), and an adapter in the model folder needs nothing."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            user = root / "user"
+            package = root / "package"
+            profile = package / "profiles/loop.yaml"
+            profile.parent.mkdir(parents=True)
+            profile.write_text(
+                "# brilliance-fetch: org/base main base.rad\nmodels:\n  base:\n    model: C:/brl-no-such-root/hf/org/base/base.rad\n"
+                "    tp: 1\n    plugin-options:\n      qwen4exp_fp8:\n        looper-mode: hc-cascade\n"
+                "        looper-adapter: C:/brl-no-such-root/hf/ad/apt/a.safetensors\n"
+                "        # brilliance-fetch-adapter: ad/apt 0123abc a.safetensors\n", encoding="utf-8")
+            model = user / "models/org/base/base.rad"
+            model.parent.mkdir(parents=True)
+            model.touch()
+            opts = SimpleNamespace(desktop=True, user_dir=user, state_dir=user / "dashboard",
+                                   observe=None, engine_port=0, port=1, exe=None, goose=None, model_dir=[])
+            body = {"profile": "loop"}
+            env = {"BRILLIANCE_HF_CACHE": "", "RADIANCE_HOME": str(root / "elsewhere"), "RADIANCE_KERNELS": "libref"}
+            with patch("dashboard.WIN", package), patch.dict(os.environ, env):
+                app = Dashboard(opts)
+                options = app.launch_options(body)
+                info = options[3]
+                self.assertEqual(Path(info["entries"][0]["detected"]), model)
+                self.assertEqual([d["file"] for d in info["downloads"]], ["base.rad", "a.safetensors", "a.json"])
+                self.assertEqual([d["file"] for d in info["missing_companions"]], ["a.safetensors", "a.json"])
+                review = app.review_download(options)
+                self.assertTrue(review["companions_only"])
+                self.assertIsNone(review["model_gib"])
+                self.assertEqual([f["file"] for f in review["files"]], ["a.safetensors", "a.json"])
+                with patch.object(app, "launch") as launcher:
+                    app.start({**body, "confirmation": review["confirmation"]})
+                    app.worker.join()
+                    args = launcher.call_args.args[0]
+                    self.assertIn("-Fetch", args)
+                    self.assertEqual(Path(args[args.index("-Model") + 1]), model.resolve())
+                # The app serves its own plugins: a RADIANCE_HOME or RADIANCE_KERNELS left in the
+                # environment is not passed to serve.ps1.
+                child = app.child_environment()
+                self.assertNotIn("RADIANCE_HOME", child)
+                self.assertNotIn("RADIANCE_KERNELS", child)
+                # The adapter in the model folder, by its repository, with its .json: nothing to offer.
+                adapter = user / "models/ad/apt/a.safetensors"
+                adapter.parent.mkdir(parents=True)
+                adapter.touch()
+                self.assertEqual(len(app.launch_options(body)[3]["missing_companions"]), 2)  # no .json yet
+                adapter.with_suffix(".json").write_text("{}")
+                self.assertEqual(app.launch_options(body)[3]["missing_companions"], [])
+
+    def test_a_missing_template_or_drafter_is_reviewed_alone(self):
+        """plugload-2612: a model that is here but whose chat template is not (a profile written for
+        D:\\models\\hf) offers the template's download alone; one beside the model needs nothing. A missing
+        drafter is offered the same way unless drafting is off, and a complete fetch of it in the store counts."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            user = root / "user"
+            package = root / "package"
+            profile = package / "profiles/tmpl.yaml"
+            profile.parent.mkdir(parents=True)
+            profile.write_text(
+                "# brilliance-fetch: org/base main base.rad\nmodels:\n  base:\n    model: C:/brl-no-such-root/hf/org/base/base.rad\n"
+                "    tp: 1\n    override-chat-template: C:/brl-no-such-root/hf/org/base/t.jinja\n"
+                "    # brilliance-fetch-template: org/base main t.jinja\n"
+                "    draft-model: C:/brl-no-such-root/hf/org/eagle/d.rad\n"
+                "    # brilliance-fetch-draft: org/eagle main d.rad\n", encoding="utf-8")
+            model = user / "models/org/base/base.rad"
+            model.parent.mkdir(parents=True)
+            model.touch()
+            opts = SimpleNamespace(desktop=True, user_dir=user, state_dir=user / "dashboard",
+                                   observe=None, engine_port=0, port=1, exe=None, goose=None, model_dir=[])
+            body = {"profile": "tmpl"}
+            with patch("dashboard.WIN", package), patch.dict(os.environ, {"BRILLIANCE_HF_CACHE": ""}):
+                app = Dashboard(opts)
+                options = app.launch_options(body)
+                info = options[3]
+                self.assertEqual(Path(info["entries"][0]["detected"]), model)
+                self.assertNotIn("_companions", info)
+                self.assertEqual(sorted(d["file"] for d in info["missing_companions"]), ["d.rad", "t.jinja"])
+                review = app.review_download(options)
+                self.assertTrue(review["companions_only"])
+                self.assertEqual(sorted(f["file"] for f in review["files"]), ["d.rad", "t.jinja"])
+                with patch.object(app, "launch") as launcher:
+                    app.start({**body, "confirmation": review["confirmation"]})
+                    app.worker.join()
+                    args = launcher.call_args.args[0]
+                    self.assertIn("-Fetch", args)
+                    self.assertEqual(Path(args[args.index("-Model") + 1]), model.resolve())
+                # With drafting off the drafter is not needed: the template alone.
+                off = app.launch_options({**body, "drafting": "off"})
+                self.assertEqual([f["file"] for f in app.review_download(off)["files"]], ["t.jinja"])
+                # The template beside the model (a fetched repository brings it there): only the drafter.
+                (model.parent / "t.jinja").write_text("{{ messages }}")
+                self.assertEqual([d["file"] for d in app.launch_options(body)[3]["missing_companions"]], ["d.rad"])
+                off = app.launch_options({**body, "drafting": "off"})
+                self.assertFalse(app.review_download(off)["companions_only"])
+                # The drafter in the store without its manifest is not a complete fetch; with it, nothing is missing.
+                drafter = user / "models/org/eagle/d.rad"
+                drafter.parent.mkdir(parents=True)
+                drafter.touch()
+                self.assertEqual([d["file"] for d in app.launch_options(body)[3]["missing_companions"]], ["d.rad"])
+                (drafter.parent / ".hfget-manifest-d.rad").write_text("{}")
+                self.assertEqual(app.launch_options(body)[3]["missing_companions"], [])
 
     def test_manifest_rejects_license_filename_and_private_build_path(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))

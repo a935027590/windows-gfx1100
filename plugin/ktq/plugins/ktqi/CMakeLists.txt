@@ -1,4 +1,6 @@
-# plugins/ktqi/CMakeLists.txt -- gfx12 kernel library and host tests for KTQ (ABI 48).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+# plugins/ktqi/CMakeLists.txt -- gfx12 kernel library and host tests for KTQ (ABI 50).
 
 find_library(KTQI_LIBM m)
 find_library(KTQI_DL dl)
@@ -111,10 +113,36 @@ if(KTQ_BUILD_TESTS)
   target_link_libraries(ktqi_moe_schema_test PRIVATE ktq_import_headers)
   add_test(NAME ktqi_moe_schema_test COMMAND ktqi_moe_schema_test)
   set_tests_properties(ktqi_moe_schema_test PROPERTIES LABELS "host;unit;fast")
+
+  if(TARGET ktq_arch_common AND TARGET ktq_test_headers)
+    add_executable(ktqi_moe_cohort_arch_test
+      tests/ktqi_moe_cohort_arch_test.cpp
+      $<TARGET_OBJECTS:ktq_import_c>
+    )
+    target_link_libraries(ktqi_moe_cohort_arch_test PRIVATE ktq_arch_common ktq_test_headers)
+    if(KTQI_LIBM)
+      target_link_libraries(ktqi_moe_cohort_arch_test PRIVATE ${KTQI_LIBM})
+    endif()
+    add_test(NAME ktqi_moe_cohort_arch_test COMMAND ktqi_moe_cohort_arch_test)
+    set_tests_properties(ktqi_moe_cohort_arch_test PROPERTIES LABELS "host;unit;fast")
+  endif()
+
+  add_library(ktqi_schema_probe MODULE
+    tests/ktqi_schema_probe.c
+    $<TARGET_OBJECTS:ktq_embed_host>
+    $<TARGET_OBJECTS:ktq_import_c>
+  )
+  set_target_properties(ktqi_schema_probe PROPERTIES PREFIX "" C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(ktqi_schema_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(ktqi_schema_probe PRIVATE ktq_import_headers)
+  if(KTQI_LIBM)
+    target_link_libraries(ktqi_schema_probe PRIVATE ${KTQI_LIBM})
+  endif()
 endif()
 
 if(KTQ_OOT_HIP)
   set(KTQI_TARGETS "${KTQ_OOT_GFX12_TARGETS}")
+  set_source_files_properties(ktqi_a8_prep.hip PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
   rad_add_plugin(ktqi kernels
     SOURCES
       rows.c nt.c rerank.c pin.c moe.c moe_ref.c
@@ -179,7 +207,7 @@ if(KTQ_OOT_HIP AND KTQ_BUILD_TESTS)
   target_include_directories(test_r16 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
   add_executable(test_aq tests/test_aq.hip tests/ktqi_twopass_ref.c $<TARGET_OBJECTS:ktq_import_c>)
-  set_source_files_properties(tests/test_aq.hip PROPERTIES LANGUAGE HIP)
+  set_source_files_properties(tests/test_aq.hip PROPERTIES LANGUAGE HIP COMPILE_OPTIONS "-ffp-contract=off")
   set_source_files_properties(tests/ktqi_twopass_ref.c PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
   target_include_directories(test_aq PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 

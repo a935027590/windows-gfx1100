@@ -12,15 +12,53 @@ from urllib.parse import quote
 MODEL_ENTRY = re.compile(r"^ {2}([^\s#][^:]*):\s*(?:#.*)?$")
 SETTING = re.compile(r"^ {4}([\w-]+):\s*(.*)$")
 FETCH = re.compile(
-    r"^[ \t]*#[ \t]*brilliance-fetch(?P<kind>-draft|-template|-sidecar)?[ \t]*:"
+    r"^[ \t]*#[ \t]*brilliance-fetch(?P<kind>-draft|-template|-sidecar|-adapter)?[ \t]*:"
     r"[ \t]*([\w.-]+/[\w.-]+)[ \t]+([\w./-]+)(?:[ \t]+([\w./-]+))?[ \t]*$", re.M
 )
 DOCUMENTED_MODEL = re.compile(
     r"^# The model file: ([\w.-]+/[\w.-]+) on Hugging Face"
     r"(?: \(revision ([0-9a-f]{7,40})\))?", re.M
 )
+# memory: gpu-memory-mib caps what a profile asks of each card (the -16g layouts set 14336).
+GPU_MEMORY = re.compile(r"^memory:[ \t]*(?:#.*)?\n(?:(?:[ \t]*#.*|[ \t]*|  .*)\n)*?  gpu-memory-mib:[ \t]*(\d+)", re.M)
+# A pipeline stage profile (PP2xTP2): radiance refuses it as a plain server; tools/serve-pipe.ps1 starts it.
+PIPELINE = re.compile(r"^[ \t]*#[ \t]*brilliance-env[ \t]*:.*\bRADIANCE_PIPE_REQUIRED=(?!0\b)\S", re.M)
+# tools/serve-pipe.ps1 starts a pipeline profile as two stages (RADIANCE_PIPE_STAGE=0/2 and 1/2), each on the
+# profile's own tp cards, so it uses stages x tp GPUs.
+PIPE_STAGES = 2
+
+
+def profile_gpus(tp, pipeline):
+    """The GPUs a profile uses: its tp, times the stages for a pipeline profile (PP2xTP2: 2 x 2 = 4)."""
+    try:
+        cards = max(1, int(tp))
+    except (TypeError, ValueError):
+        cards = 1
+    return cards * (PIPE_STAGES if pipeline else 1)
 NON_CHAT = {"embeddinggemma2": "Embeddings", "nemotron-rerank": "Reranking", "qwen3-asr": "Speech to text",
             "qwen-image": "Images", "flux3-klein": "Images", "sdxl": "Images", "ltx-2.5": "Video"}
+
+
+# A profile's first comment line names its model: "# Brilliance profile: Ornith 1.5 9B IQ8R on one ...".
+TITLE_LINE = re.compile(r"^#\s*(?:Brilliance(?: starter| preview)? profile(?:\s*\([^)]*\))?:\s*)?(.+)$")
+TITLE_END = re.compile(r"\s+(?:on|in|with|for|served|from|as)\s|\s*[(,;#]|[.:](?:\s|$)|'s\s")
+
+
+def profile_title(source, stem):
+    """A readable title from the profile's header comment; the file stem when the header has none."""
+    first = next((line for line in source.splitlines() if line.strip()), "")
+    match = TITLE_LINE.match(first.strip())
+    text = match[1].strip() if match else ""
+    if text.casefold().startswith(stem.casefold() + ","):
+        text = text[len(stem) + 1:].strip()
+    end = TITLE_END.search(text)
+    title = (text[:end.start()] if end else text).strip()
+    if (not title or not title[0].isupper() or len(title) > 48 or not re.search(r"[A-Za-z]{2}", title)
+            or re.search(r"\b(?:profile|variant|EXPERIMENTAL)\b", title, re.I)):
+        return stem
+    if stem.endswith("-16g") and "16 GB" not in title:
+        title += ", 16 GB cards"
+    return title
 
 
 def download_info(kind, repo, rev, filename):
@@ -157,6 +195,81 @@ def local_path(raw, base=None):
     return path
 
 
+LOOPER_ADAPTER = re.compile(r"^ {4,}looper-adapter:[ \t]*(\S[^#\n]*?)[ \t]*(?:#.*)?$", re.M)
+
+
+def missing_adapters(text, downloads, roots, win):
+    """The download entries (a .safetensors and its .json) of each Looper adapter the profile declares
+    that is neither at its looper-adapter: path nor at <root>/<owner>/<repo>/<file> in a model folder:
+    serve.ps1's adapter check (THE LOOPER ADAPTER) in short. Without a declared source there is nothing
+    to offer, so such an adapter is left to the launcher's message."""
+    configured = [scalar(m[1]) for m in LOOPER_ADAPTER.finditer(text)]
+    sources = [d for d in downloads if d["kind"] == "adapter" and (d["file"] or "").endswith(".safetensors")]
+    missing = []
+    for source in sources:
+        def whole(path):
+            try:
+                return path.is_file() and path.with_suffix(".json").is_file()
+            except OSError:
+                return False
+        here = False
+        for value in configured:
+            try:
+                here = here or whole(local_path(value, win))
+            except (OSError, ValueError):
+                pass
+        candidates = [root / source["repo"] / source["file"] for root in roots]
+        hf = [value.replace("\\", "/").split("/hf/", 1) for value in configured]
+        candidates += [Path(parts[0] + "/hf") / source["repo"] / source["file"] for parts in hf if len(parts) == 2]
+        if here or any(whole(path) for path in candidates):
+            continue
+        json_file = source["file"][:-len(".safetensors")] + ".json"
+        missing += [source, *(d for d in downloads if d["kind"] == "adapter" and d["repo"] == source["repo"]
+                              and d["file"] == json_file)]
+    return missing
+
+
+# A model entry's own companion files and the fetch kind that declares each one's source.
+COMPANIONS = {"draft": "draft-model", "sidecar": "weight-sidecar", "template": "override-chat-template"}
+
+
+def missing_files(companions, downloads, detected, store, win):
+    """The download entry of each drafter, weight sidecar or chat template the profile declares a source
+    for that a start of the detected model would not find, in serve.ps1's order (THE DRAFTER, THE SIDECAR,
+    THE CHAT TEMPLATE): the profile's path; for a sidecar or template, the same file name beside the model;
+    a complete fetch in the store (<store>/<owner>/<repo>/<file> with its .hfget-manifest-<file>). Without a
+    declared source there is nothing to offer, and the launcher's message says what to do."""
+    def here(path):
+        try:
+            return path.is_file()
+        except OSError:
+            return False
+    folder = None
+    if detected:
+        try:
+            folder = Path(detected) if Path(detected).is_dir() else Path(detected).parent
+        except OSError:
+            folder = None
+    missing = []
+    for kind, configured in companions.items():
+        source = next((d for d in downloads if d["kind"] == kind), None)
+        if source is None:
+            continue
+        found = False
+        try:
+            found = here(local_path(configured, win))
+        except (OSError, ValueError):
+            pass
+        if not found and kind != "draft" and folder is not None:
+            found = here(folder / configured.replace("\\", "/").rsplit("/", 1)[-1])
+        if not found and store and source["file"]:
+            dest = Path(store) / source["repo"]
+            found = here(dest / source["file"]) and here(dest / (".hfget-manifest-" + re.sub(r"[\\/]", "_", source["file"])))
+        if not found:
+            missing.append(source)
+    return missing
+
+
 @dataclass
 class Profile:
     path: Path
@@ -174,6 +287,9 @@ class Profile:
             for match in FETCH.finditer(text):
                 kind, repo, rev, name = match.groups()
                 downloads.append(download_info((kind or "-model")[1:], repo, rev, name))
+                # A Looper adapter is read with its same-stem .json (serve.ps1 fetches both).
+                if kind == "-adapter" and name and name.endswith(".safetensors"):
+                    downloads.append(download_info("adapter", repo, rev, name[:-len(".safetensors")] + ".json"))
         primary = next((x for x in downloads if x["kind"] == "model"), None)
         for start, end in models_in(lines):
             options = {m[1]: scalar(m[2]) for s in lines[start + 1:end]
@@ -222,6 +338,8 @@ class Profile:
                 detected_bytes = selected.stat().st_size if selected is not None else None
             except OSError:
                 selected, detected_bytes = None, None
+            companions = {kind: options[key] for kind, key in COMPANIONS.items()
+                          if options.get(key) and options[key] != "none"}
             entries.append({
                 "id": model,
                 "capability": NON_CHAT.get(model) if self.source == "Built-in" else None,
@@ -235,9 +353,25 @@ class Profile:
             host_bytes = self.switch_host_bytes(text) if len(entries) == 1 else None
         except (ValueError, TypeError):
             host_bytes = None
+        cap = GPU_MEMORY.search(text + "\n")
+        pipeline = bool(PIPELINE.search(text))
+        adapter_missing = []
+        own = {}
+        if len(entries) == 1 and self.source != "Custom":
+            adapter_missing = missing_adapters(text, downloads, roots, win)
+            own = companions
         return {"title": self.title, "source": self.source, "entries": entries, "host_bytes": host_bytes,
                 "download_gib": self.download_gib,
+                "gpu_memory_mib": int(cap[1]) if cap else None,
+                "pipeline": pipeline,
+                # Every card count the dashboard shows or checks (the GPU picker, Discover's fit) reads this.
+                "gpus": profile_gpus(entries[0]["defaults"].get("tp", 1) if entries else 1, pipeline),
                 "downloads": downloads if primary and len(entries) == 1 else [],
+                # A Looper adapter that is not on this PC (serve.ps1 looks for it the same way), then
+                # (Catalog.profile_info, once the model is found) a missing drafter, weight sidecar or chat
+                # template; the load page offers a download of these files alone when the model is here.
+                "missing_companions": adapter_missing,
+                "_companions": own,
                 "generated_fetch": generated_fetch}
 
     def switch_host_bytes(self, source):
@@ -345,8 +479,13 @@ class Catalog:
             for path in sorted(directory.glob("*.yaml")):
                 name = prefix + path.stem
                 recommendation = recommendations.get(name, {})
-                items[name] = Profile(path, recommendation.get("family", path.stem), source,
-                                      recommendation.get("download_gib"))
+                title = recommendation.get("family")
+                if not title:
+                    try:
+                        title = profile_title(path.read_text(encoding="utf-8-sig"), path.stem)
+                    except (OSError, UnicodeError):
+                        title = path.stem
+                items[name] = Profile(path, title, source, recommendation.get("download_gib"))
         return items
 
     def profile_info(self, profile, roots, source=None, local_models=None):
@@ -361,6 +500,12 @@ class Catalog:
             if len(matches) == 1:
                 entry["detected"] = matches[0]["path"]
                 entry["detected_bytes"] = matches[0]["bytes"]
+        companions = info.pop("_companions", {})
+        if companions and info["downloads"]:
+            # Plain loads pass the detected model with -Model and no -ModelDir: serve.ps1's store is then
+            # BRILLIANCE_HF_CACHE or the settings' model folder, the download root.
+            info["missing_companions"] = info["missing_companions"] + missing_files(
+                companions, info["downloads"], info["entries"][0]["detected"], self.download_root, self.win)
         return info
 
     def list(self):

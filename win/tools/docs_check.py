@@ -24,6 +24,10 @@ repository's README.md. For each one this checks:
     profile's marked comment lines) and nothing the code no longer reads, each with a `file:line`
     that names it (settings_in_code, reference_findings). --fix-reference-lines rewrites the cited
     lines that have moved.
+  - with --release (release step 2): no `<!-- FILL -->` placeholder is left, and the release version
+    (BRILLIANCE_VERSION in win/cmake/RadWindows.cmake) is a ship date, YYYY.MM.DD after 0.4.6, that
+    README's first "What's new in" heading, README's Status line and PREVIEW's title all name
+    (win/tools/set-version.py --check makes the same check).
 
 Errors exit 1; warnings are printed and exit 0. Reads files only: no GPU, no network. Lowers its
 own priority to below normal on Windows. Standard library only.
@@ -776,13 +780,37 @@ def check_release_placeholders(doc, numbered_lines, rep):
             rep.err("%s:%d" % (doc, n), "placeholder left for the release: %s" % line.strip()[:110])
 
 
+def check_release_version(root, rep):
+    """--release: the version is a ship date and the release documents name it (date versions after
+    0.4.6; the owner, 2026-12-12). The rule and the places are win/tools/set-version.py's."""
+    sv_path = os.path.join(root, "win", "tools", "set-version.py")
+    if not os.path.isfile(sv_path):
+        return
+    spec = importlib.util.spec_from_file_location("set_version", sv_path)
+    sv = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sv)
+    bv = sv.load_brl_version()
+    try:
+        ver = sv.current_version(root)
+    except SystemExit as e:
+        rep.err(sv.CMAKE, str(e))
+        return
+    if bv.date_of(ver) is None:
+        rep.err(sv.CMAKE, "BRILLIANCE_VERSION %s is not a ship-date version (YYYY.MM.DD); set it with "
+                          "win/tools/set-version.py" % ver)
+    for what, rel, found in sv.doc_versions(root):
+        if found != ver:
+            rep.err(rel, "%s names %s, not the release %s (BRILLIANCE_VERSION)" % (what, found or "no version", ver))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=".", help="the repository root (default: .)")
     ap.add_argument("--fix-reference-lines", action="store_true",
                     help="rewrite REFERENCE.md's Read at lines that have moved, then check")
     ap.add_argument("--release", action="store_true",
-                    help="also refuse every <!-- FILL --> placeholder in the release documents (release step 2)")
+                    help="also refuse every <!-- FILL --> placeholder in the release documents, and check that "
+                         "README and PREVIEW name the release's ship-date version (release step 2)")
     a = ap.parse_args()
     lower_priority()
     root = os.path.abspath(a.root)
@@ -841,6 +869,8 @@ def main():
     if os.path.isfile(os.path.join(root, KNOWN_ISSUES_DOC)):
         check_known_issues(lines_of(root, KNOWN_ISSUES_DOC), rep)
     check_reference(root, rep, fix_lines=a.fix_reference_lines)
+    if a.release:
+        check_release_version(root, rep)
 
     # The release's step-4 loads are README's recommended quants (win/tools/recommended_quants.py; the owner,
     # 2026-12-06): every family row must name an existing profile in the shipped profile-scope and directory.

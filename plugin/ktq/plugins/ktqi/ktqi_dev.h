@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqi_dev.h -- what ktqi's host side (nt.c) hands its device side (ktqi_nt_cb*.hip): the dense GEMM's argument
  * block (ktqr4d_dev.h: the dense op's fields) and the rate. Passed by value (< 768 B). */
 #ifndef KTQI_DEV_H
@@ -15,7 +18,7 @@ extern "C" {
 #define KTQI_KS_SLAB_ROWS 64   /* the staged-slab form's rows a workgroup (16 KTQR4D_NT_MT, ktqi_nt.hip.h) */
 
 typedef struct KtqiGemm {
-    Ktqr4dGemm g;   /* cls[0] the weight: codes = the record in tile order (k-major, nt.c's relayout) */
+    Ktqr4dDenseGemm g; /* cls[0] the weight: codes = the record in tile order (k-major, nt.c's relayout) */
     int32_t     m;   /* rate m / 16 */
     int32_t     cb;  /* KTQI_CB_* */
     /* KS (T <= KTQI_KS_MAX_ROWS): the K split across workgroups. ksn slices (1: off), grid.z the slice; each workgroup
@@ -38,6 +41,10 @@ typedef struct KtqiGemm {
      * the launch's own (ktqi_nt_prep8_kernel into the region; ktqi_launch_t sets them). */
     const unsigned char* i8x;
     int64_t     i8_ld, i8_mx, i8_so, i8_ms;
+    /* a row span (ktqi_abi.h version 9): the record's 16-row tiles a k step (the whole weight's), codes and svh already at
+     * the span's first row; 0: N / 16 (the launch is the whole weight) */
+    int32_t     cnt;
+    const void* kctr_key; /* optional base output key for sequential row-sliced launches (0: use g.y) */
 } KtqiGemm;
 
 /* The dense launch (mad, the one codebook; ktqi_nt_mad.hip). RAD_OK or a negative RAD_E_*; never allocates or

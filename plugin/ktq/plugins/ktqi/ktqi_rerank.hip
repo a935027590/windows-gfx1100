@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ.
 // ktqi_rerank.hip -- ktqi_rerank's device row (include/ktqi_rerank.h): the drafter's candidates scored against the
 // ktqi head where ktqi_dense's layout put it (k-major tiles), then re-sorted. Two launches:
 //
@@ -29,6 +32,13 @@ static_assert(sizeof(KtqiRerankCall) <= RAD_CHAIN_KARG_OFF,
 namespace {
 
 constexpr float kRS = 0.08838834764831845f;   // 1 / sqrt(128)
+
+__device__ __forceinline__ void lds_barrier() {
+  __builtin_amdgcn_fence(__ATOMIC_RELEASE, "workgroup", "local");
+  asm volatile("s_wait_dscnt 0" ::: "memory");
+  __builtin_amdgcn_s_barrier();
+  __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "workgroup", "local");
+}
 
 __device__ __forceinline__ float h2f(uint16_t b) { return (float)__builtin_bit_cast(_Float16, b); }
 __device__ __forceinline__ uint16_t f2h(float f) { return __builtin_bit_cast(uint16_t, (_Float16)f); }
@@ -136,12 +146,12 @@ __device__ __forceinline__ void rr_score_body(const KtqiRerankCall& c, unsigned 
   float acc = 0.0f;
   const int sw = 8 * W;   // one k step's 8 strips, contiguous in the k-major form
   for (int64_t cc = 0; cc < K / 128; ++cc) {
-    __syncthreads();   // the previous chunk's words read (and, the first time, xr written)
+    lds_barrier();   // the previous chunk's words read (and, the first time, xr written)
     for (int e = t; e < 8 * sw; e += 256) {   // (W is loop-invariant: the divisions' reciprocals are hoisted)
       const int tkl = e / sw, o = e - tkl * sw, ss = o / W;
       words[(tkl * 8 + ss) * TW + (o - ss * W)] = c.tiles[((cc * 8 + tkl) * nt + b * 8) * W + o];
     }
-    __syncthreads();
+    lds_barrier();
 #pragma unroll
     for (int tq = 0; tq < 4; ++tq) {
       const int tkl = 4 * hf + tq;
@@ -155,12 +165,12 @@ __device__ __forceinline__ void rr_score_body(const KtqiRerankCall& c, unsigned 
     }
   }
   if (hf) part[i] = acc;
-  __syncthreads();
+  lds_barrier();
   if (!hf) {
     const float a = __fadd_rn(acc, part[i]);
     part[i] = __fmul_rn(a, h2f(0x26EE));   // the grid step (mad's DQ form); own slot: read above by this thread only
   }
-  __syncthreads();
+  lds_barrier();
   if (t == 0) {
     float u[64];
 #pragma unroll
@@ -239,9 +249,12 @@ __global__ __launch_bounds__(256) void rr_sort(KtqiRerankCall c) {
 }  // namespace
 
 extern "C" int ktqi_rerank_rotate_rows(const KtqiRerankCall* c, uint16_t* out, void* stream) {
-  if (!c || c->M < 1 || c->K % 128) return RAD_E_SHAPE;
-  hipLaunchKernelGGL(rr_rotate_only, dim3((unsigned)c->M), dim3(256), 0, (hipStream_t)stream, *c, out);
-  return hipGetLastError() == hipSuccess ? RAD_OK : RAD_E_DEVICE;
+  if (!c || !out || c->M < 1 || c->K % 128) return RAD_E_SHAPE;
+  KtqiRerankCall arg = *c;
+  uint16_t* dst = out;
+  void* kargs[] = {&arg, &dst};
+  return hipLaunchKernel((const void*)rr_rotate_only, dim3((unsigned)c->M), dim3(256), kargs, 0,
+                         (hipStream_t)stream) == hipSuccess ? RAD_OK : RAD_E_DEVICE;
 }
 
 extern "C" int ktqi_launch_rerank(const KtqiRerankCall* c, void* stream) {
@@ -255,14 +268,20 @@ extern "C" int ktqi_launch_rerank(const KtqiRerankCall* c, void* stream) {
   if (lds > 65536) return RAD_E_SHAPE;
   const dim3 grid((unsigned)c->R, (unsigned)c->M);
   const bool use_chain = c->chain != 0 && c->M <= KTQI_CHAIN_MAX_M;
+  KtqiRerankCall arg = *c;
+  void* kargs[] = {&arg};
+  const void* score_fn = nullptr;
   switch (c->cb) {
   case KTQI_CB_MAD:
-    if (use_chain) hipLaunchKernelGGL((rr_score<KTQI_CB_MAD, r4dchain>), grid, dim3(256), lds, st, *c);
-    else hipLaunchKernelGGL((rr_score<KTQI_CB_MAD, R4dUnchained>), grid, dim3(256), lds, st, *c);
+    score_fn = use_chain ? (const void*)rr_score<KTQI_CB_MAD, r4dchain>
+                         : (const void*)rr_score<KTQI_CB_MAD, R4dUnchained>;
     break;
   default: return RAD_E_INVAL;
   }
-  if (use_chain) hipLaunchKernelGGL(rr_sort<r4dchain>, dim3((unsigned)c->M), dim3(256), 0, st, *c);
-  else hipLaunchKernelGGL(rr_sort<R4dUnchained>, dim3((unsigned)c->M), dim3(256), 0, st, *c);
-  return hipGetLastError() == hipSuccess ? RAD_OK : RAD_E_DEVICE;
+  if (hipLaunchKernel(score_fn, grid, dim3(256), kargs, lds, st) != hipSuccess)
+    return RAD_E_DEVICE;
+  const void* sort_fn = use_chain ? (const void*)rr_sort<r4dchain>
+                                  : (const void*)rr_sort<R4dUnchained>;
+  return hipLaunchKernel(sort_fn, dim3((unsigned)c->M), dim3(256), kargs, 0, st) == hipSuccess
+             ? RAD_OK : RAD_E_DEVICE;
 }

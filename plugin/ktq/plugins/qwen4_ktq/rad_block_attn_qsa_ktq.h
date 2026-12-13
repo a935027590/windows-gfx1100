@@ -89,12 +89,16 @@ struct AttnQsaKTQ {
     rad_op  op_qk_kv = 0, op_qk_stream = 0;
     int64_t qk_rows  = 0;
     rad_op  op_sigmoid = 0, op_gate = 0, op_gate_act = 0, op_gq = 0;
-    rad_op  op_o = 0, op_ar = 0;
+    rad_op  op_o = 0, op_ar = 0, op_ar_ov = 0;
+    int     ar_overlap = 0;
     rad_op  op_pf_o = 0, op_pf_o_v = 0;
     int64_t pf_o_v_rows = 0;
     int64_t kv_first_rows = 0;
 
     rad_weight pf_o_weight() const { return trunk_i8 ? o_lin.w : wt_o.pf_weight(); }
+    int64_t pf_o_bytes(int64_t max_bytes) const {
+        return trunk_i8 ? max_bytes : wt_o.pf_bytes(max_bytes);
+    }
 
     int64_t qsa_reach(const RadBatch* batch) const {
         return (int64_t)batch->max_ctx_len + batch->max_q_len;
@@ -126,7 +130,12 @@ struct AttnQsaKTQ {
     void store_cache(RadCtx* c, const RadKVGroupBatch* kvb, const int32_t* slot, int64_t T) const;
     void store_kv(RadCtx* c, const RadBatch* batch) const;
     void step(RadCtx* c, const RadBatch* batch, bool own_ar = true,
-              const SideOps* side = nullptr) const;
+              const SideOps* side = nullptr, ArPieces* pieces = nullptr) const;
+    bool issues_ar() const { return op_ar != 0; }
+    void issue_ar(RadCtx* c, int64_t r0, int64_t rows) const {
+        RAD_ISSUE_N(c, op_ar_ov ? op_ar_ov : op_ar, rows * g.n_embd,
+                    brow_slice(w.h.x, r0, rows, g.n_embd), RAD_NONE);
+    }
 };
 
 inline int AttnQsaKTQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
@@ -416,7 +425,7 @@ inline int AttnQsaKTQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l
                              aq_site, 0);
     }
 
-    if (g.world > 1)
+    if (g.world > 1) {
         op_ar = rw(b, RAD_OP(b, "all_reduce",
                        RAD_PARAMS(RAD_INT("world_size", g.world),
                                   RAD_RANGE("numel", g.n_embd, g.max_tok * g.n_embd),
@@ -424,6 +433,9 @@ inline int AttnQsaKTQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l
                                   RAD_INT("min_bytes", g.wire_min_bytes)),
                        RAD_NOWEIGHTS),
                    {w.h.x}, {w.h.x});
+        if (ar_overlap > 0)
+            op_ar_ov = decl_all_reduce_overlap(b, g, w.h.x, ar_overlap);
+    }
 
     const bool proj_ok = trunk_i8 ? (qg_lin.op && k_lin.op && v_lin.op && o_lin.op &&
                                      (op_gq || (op_sigmoid && op_gate)))
@@ -478,7 +490,7 @@ inline void AttnQsaKTQ::store_kv(RadCtx* c, const RadBatch* batch) const {
 }
 
 inline void AttnQsaKTQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
-                             const SideOps* side) const {
+                             const SideOps* side, ArPieces* pieces) const {
     const RadKVGroupBatch* kvb = kv_batch(batch, kv);
     const int32_t* slot  = kvb ? kvb->slot_mapping : nullptr;
     const int32_t* table = kvb ? kvb->block_table  : nullptr;
@@ -518,8 +530,9 @@ inline void AttnQsaKTQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
             issue_ktq_proj(c, op_vp, T, wt_v,  w.h.x, w.v,  aqi);
         }
     }
-    prefetch_beside(c, op_pf_o_v && T >= pf_o_v_rows ? op_pf_o_v : op_pf_o,
-                    pf_o_weight(), T);
+    if (batch->phase == RAD_PHASE_DECODE)
+        prefetch_beside(c, op_pf_o_v && T >= pf_o_v_rows ? op_pf_o_v : op_pf_o,
+                        pf_o_weight(), T);
 
     const bool fuse_ok       = T <= qk_rows && !rope_mixed(batch);
     const bool streamed      = kvb && kvb->stream;
@@ -575,6 +588,95 @@ inline void AttnQsaKTQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
         kv_resolve_issue(c, op_resolve, res_l, brow_slice(qsa_sel, off, rows, qsa_topk + 1),
                          brow_slice(qsa_nsel, off, rows, 1), kv, layer, rows);
     };
+
+    if (sparse && !own_ar && pieces && pieces->cuts(T)) {
+        const int64_t qw  = g.q_dim();
+        const int64_t hd  = g.head_dim;
+        const int64_t qgw = g.n_head * 2 * hd;
+        for (int64_t p0 = 0; p0 < T; p0 += pieces->rows) {
+            const int64_t pn = (T - p0) < pieces->rows ? (T - p0) : pieces->rows;
+            if (gated) {
+                const int64_t chunk = qsa_gq_rows();
+                for (int64_t off = p0; off < p0 + pn; off += chunk) {
+                    const int64_t rows = (p0 + pn - off) < chunk ? (p0 + pn - off) : chunk;
+                    resolve_sel(off, rows);
+                    const RadOperand sel = by_table
+                        ? praw2(table + off * pitch, RAD_I32, rows, pitch)
+                        : brow_slice(qsa_sel, off, rows, qsa_topk + 1);
+                    const RadOperand sequ = by_table
+                        ? praw(used + off, RAD_I32, rows)
+                        : brow_slice(qsa_sequ, off, rows, 1);
+                    RAD_ISSUE_N(c, op_attn_gq, 1,
+                                brow_slice(w.q, off, rows, qw), kv_cache(kv, layer),
+                                sel, sequ, RAD_NONE, RAD_NONE, RAD_NONE,
+                                brow_slice(w.attn.x, off, rows, qw),
+                                bcol_at(w.qg, off, qgw, hd, hd, rows),
+                                brow_slice(w.attn.cq(), off, rows, qw),
+                                brow_slice(w.attn.cs(), off, rows, qw / w.attn.cg()));
+                }
+                o_lin.step(c, w.attn, w.h.x, T, p0, pn);
+            } else {
+                const int64_t chunk = qsa_rows();
+                for (int64_t off = p0; off < p0 + pn; off += chunk) {
+                    const int64_t rows = (p0 + pn - off) < chunk ? (p0 + pn - off) : chunk;
+                    resolve_sel(off, rows);
+                    const RadOperand sel = by_table
+                        ? praw2(table + off * pitch, RAD_I32, rows, pitch)
+                        : brow_slice(qsa_sel, off, rows, qsa_topk + 1);
+                    const RadOperand sequ = by_table
+                        ? praw(used + off, RAD_I32, rows)
+                        : brow_slice(qsa_sequ, off, rows, 1);
+                    RAD_ISSUE_N(c, op_attn, 1,
+                                brow_slice(w.q, off, rows, qw), kv_cache(kv, layer),
+                                sel, sequ, RAD_NONE, RAD_NONE, RAD_NONE,
+                                brow_slice(w.attn.x, off, rows, qw));
+                }
+                if (trunk_i8) {
+                    if (op_gq) {
+                        RAD_ISSUE_N(c, op_gq, pn * g.n_head,
+                                    bcol_at(w.qg, p0, qgw, hd, hd, pn),
+                                    brow_slice(w.attn.x, p0, pn, qw),
+                                    brow_slice(w.attn.cq(), p0, pn, qw),
+                                    brow_slice(w.attn.cs(), p0, pn, qw / w.attn.cg()),
+                                    brow_slice(w.attn.x, p0, pn, qw));
+                    } else {
+                        RAD_ISSUE_N(c, op_sigmoid, pn * g.n_head,
+                                    bcol_at(w.qg, p0, qgw, hd, hd, pn),
+                                    brow_slice(w.gate, p0, pn, qw));
+                        RAD_ISSUE_N(c, op_gate, pn,
+                                    brow_slice(w.attn.x, p0, pn, qw),
+                                    brow_slice(w.gate, p0, pn, qw),
+                                    brow_slice(w.attn.x, p0, pn, qw));
+                        q_gate.step(c, T, p0, pn);
+                    }
+                    o_lin.step(c, w.attn, w.h.x, T, p0, pn);
+                } else {
+                    const KtqAq* aqo = nullptr;
+                    if (op_gate_act && !(aq_o.op && pn >= aq_o.min_rows)) {
+                        RAD_ISSUE_N(c, op_gate_act, pn * g.n_head,
+                                    bcol_at(w.qg, p0, qgw, hd, hd, pn),
+                                    brow_slice(w.attn.x, p0, pn, qw),
+                                    brow_slice(w.attn.x, p0, pn, qw));
+                    } else {
+                        RAD_ISSUE_N(c, op_sigmoid, pn * g.n_head,
+                                    bcol_at(w.qg, p0, qgw, hd, hd, pn),
+                                    brow_slice(w.gate, p0, pn, qw));
+                        aqo = aq_o.issue_rows(c, p0, pn);
+                        if (!aqo)
+                            RAD_ISSUE_N(c, op_gate, pn,
+                                        brow_slice(w.attn.x, p0, pn, qw),
+                                        brow_slice(w.gate, p0, pn, qw),
+                                        brow_slice(w.attn.x, p0, pn, qw));
+                    }
+                    issue_ktq_proj_rows(c, op_o, pn, p0, wt_o, w.attn.x, qw,
+                                        w.h.x, g.n_embd, aqo);
+                }
+            }
+            if (p0 + pn < T) pieces->hand(p0, pn);
+        }
+        if (streamed) kv_stage_next(c, kv, layer);
+        return;
+    }
 
     if (gated) {
         const int64_t chunk = qsa_gq_rows();

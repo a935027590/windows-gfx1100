@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
 // test_rerank.hip -- ktqi_rerank's device row (include/ktqi_rerank.h) through the plugin ABI. Usage:
 //   test_rerank KTQI.so [--quick] [--small]   (--small: the small shapes alone, not the 248320-row heads)
 // Per (N, K, rate, codebook, row order, M): a random record laid out by the row's own layout hook (ktqi_dense's), the

@@ -111,6 +111,67 @@ class FailureCauseTests(unittest.TestCase):
                 self.assertTrue(found["summary"] and found["next"])
                 self.assertEqual(found["line"], line)
 
+    def test_a_missing_plugin_is_named(self):
+        """plugload-2612: serve.ps1's plugin checks and the engine's plugin refusals name the plugin."""
+        cases = [
+            ("profile ling-sante-exl3-m300-2card needs the kernel plugin ktqi (ktqi.dll in its kernels: list), "
+             "which is not in this Brilliance's plugin homes (C:\\b\\share\\radiance\\kernels).", "ktqi plugin"),
+            ("W --kernels (or RADIANCE_KERNELS) names 'glm', which is no kernel library in C:/b/share/radiance/kernels, "
+             "so nothing loads in its place; the kernel libraries there are: libr4d", "glm plugin"),
+            ("profile ernie55-2card-iqr names libr4d_ernie55 in kernels:, and this Brilliance has no ERNIE-5.5 plugin "
+             "home (share\\radiance-ernie55 beside bin\\, with kernels\\libr4d_ernie55.dll)", "ERNIE-5.5 plugin home"),
+            ("profile qwen4-35b-1card-df2-hc-cascade sets looper options, and this Brilliance has no Looper plugin home "
+             "(share\\radiance-looper beside bin\\, with architectures\\qwen4exp_fp8.dll); see docs\\LOOP.md", "Looper plugin home"),
+            ("E plugin 'C:/b/share/radiance/kernels/ktqi.dll' was built against ABI version 48; this engine is version "
+             "50 -- refused", "ktqi plugin"),
+        ]
+        for line, name in cases:
+            with self.subTest(name=name):
+                tail = "\nAt C:\\b\\serve.ps1:930 char:5\n"
+                found = explain("I starting\n" + line + tail)
+                self.assertEqual(found["cause"], "plugin")
+                self.assertIn(name, found["summary"])
+                self.assertIn("Extract the whole Brilliance ZIP again", found["next"])
+        adapter = explain("stopped: the Looper adapter of 'qwen4-35b-a3b' is missing: D:/models/hf/0xBakeer/x/a.safetensors "
+                          "is not there, and no copy of 0xBakeer/x/a.safetensors is in the model folders (C:\\m); "
+                          ".\\serve.ps1 p -Fetch fetches it\nAt C:\\b\\serve.ps1:1850 char:5\n")
+        self.assertEqual(adapter["cause"], "plugin")
+        self.assertIn("adapter file isn't on this PC", adapter["summary"])
+        self.assertIn("looper-adapter", adapter["next"])
+
+    def test_a_wrapped_launcher_stop_is_read_whole(self):
+        """plugload-2612 (b307): serve.ps1 started by the app (-Background) writes its thrown message wrapped
+        at the console width, the phrase split over lines; the At line wraps too. The cause still names
+        the plugin and the next step."""
+        log = ("serve: settings: model folder D:\\models\\hf (BRILLIANCE_HF_CACHE)\r\n"
+               "profile D:\\Apps\\Brilliance \r\n"
+               "2\\profiles\\ling-sante-exl3-m300-2card.yaml needs \r\n"
+               "the kernel plugin ktqi (ktqi.dll in its kernels: list), which is not in this Brilliance's plugin homes \r\n"
+               "(D:\\Apps\\Brilliance \r\n"
+               "2\\bin\\..\\share\\radiance\\kernels). Extract the whole \r\n"
+               "Brilliance ZIP again into a new folder; security software may have removed the file\r\n"
+               "At D:\\Apps\\Brilliance \r\n"
+               "2\\serve.ps1:975 char:86\r\n"
+               "+ ... { Write-Warning \"$why; a start would stop here\" } else { throw $why }\r\n"
+               "+                                                              ~~~~~~~~~~\r\n"
+               "    + CategoryInfo          : OperationStopped: (profile C:\\User...emoved the file:String) [], RuntimeException\r\n"
+               "    + FullyQualifiedErrorId : profile D:\\Apps\\Brilliance 2\\profiles\\ling-sante-exl3-m300-2card.yaml needs the kernel plugin ktqi (ktqi.dll in  \r\n"
+               "   its kernels: list), which is not in this Brilliance's plugin homes (D:\\Apps\\Brilliance 2\\   \r\n"
+               " bin\\..\\share\\radiance\\kernels). Extract the who    \r\n"
+               "le Brilliance ZIP again into a new folder; security software may have removed the file\r\n")
+        cause = explain(log)
+        self.assertIsNotNone(cause)
+        self.assertEqual(cause["cause"], "plugin")
+        self.assertEqual(cause["summary"], "This model needs the ktqi plugin, which this Brilliance is missing.")
+        self.assertIn("Extract the whole Brilliance ZIP again", cause["next"])
+        # A wrapped Looper adapter stop is read whole too.
+        adapter = explain("serve: cards (-Bus 3): HIP_VISIBLE_DEVICES=2\n"
+                          "stopped: the Looper adapter of 'qwen4' is missing: C:/x/hf/a/b/ad.safetensors is \n"
+                          "not there; .\\serve.ps1 p -Fetch fetches it\nAt C:\\Program Files\\Brilliance \n"
+                          "0.4\\serve.ps1:1850 char:5\n+     throw \"stopped\"\n")
+        self.assertEqual(adapter["cause"], "plugin")
+        self.assertIn("adapter file isn't on this PC", adapter["summary"])
+
     def test_information_lines_never_decide(self):
         self.assertIsNone(explain("I pinned host memory: 12 GiB\nI the model file is not open yet\n"))
         self.assertIsNone(explain(""))
@@ -130,7 +191,7 @@ class LoadStatusTests(unittest.TestCase):
 
     def test_refused_connection_while_starting_is_not_an_error(self):
         app = self.dashboard()
-        app.read_engine = Mock(side_effect=ValueError("Could not connect to Radiance at 127.0.0.1:18111."))
+        app.read_engine = Mock(side_effect=ValueError("Could not connect to the server at 127.0.0.1:18111."))
         with patch("dashboard.time.monotonic", return_value=42.0):
             status = app.status()
         self.assertEqual(status["stage"], "loading")
@@ -142,7 +203,7 @@ class LoadStatusTests(unittest.TestCase):
         app = self.dashboard()
         app.read_engine = Mock(return_value={"data": [{"id": "tiny", "state": "resident"}]})
         self.assertEqual(app.status()["stage"], "ready")
-        app.read_engine = Mock(side_effect=ValueError("Could not connect to Radiance at 127.0.0.1:18111."))
+        app.read_engine = Mock(side_effect=ValueError("Could not connect to the server at 127.0.0.1:18111."))
         status = app.status()
         self.assertEqual(status["stage"], "unavailable")
         self.assertIn("Could not connect", status["message"])
@@ -170,10 +231,10 @@ class LoadStatusTests(unittest.TestCase):
         log.write_text("I loading\nE hip: out of memory allocating the KV cache on card 0\n", encoding="utf-8")
         app = self.dashboard()
         app.process = None
-        app.stage, app.message, app.logs = "failed", "Radiance exited. See the server log.", (log,)
+        app.stage, app.message, app.logs = "failed", "The server exited. See the server log.", (log,)
         status = app.status()
         self.assertEqual(status["cause"]["cause"], "vram")
-        self.assertEqual(status["message"], "Radiance exited. See the server log.")
+        self.assertEqual(status["message"], "The server exited. See the server log.")
 
 
 def fixture_profile(name, repo, file, tp, extra=""):

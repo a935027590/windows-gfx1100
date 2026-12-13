@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Hero422, keptn42, and the radiance contributors */
 /* ktqi_rerank.h -- `ktqi_rerank`, logit_rerank over a ktqi (KTQ trellis) head read where it lies: the drafter's
  * candidates rescored against the trunk's own output.weight, no copy of the head. Header-only C; the op
  * lives in the ktqi kernel library (plugins/ktqi: rerank.c, ktqi_rerank.hip), next to ktqi_dense, and reads the

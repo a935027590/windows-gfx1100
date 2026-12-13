@@ -26,9 +26,9 @@
 #   num-speculative-tokens 5 ...  DFly2, the container's block drafter: five draft positions, coupled
 #                                 to the verify, traversal verify, an adaptive and load-aware depth,
 #                                 and SuffixDecoding beside it. Drafting changes greedy text (SUPPORT.md,
-#                                 known issues): the verify's kernel forms round differently from a
+#                                 known issue 5): the verify's kernel forms round differently from a
 #                                 one-row step; BRILLIANCE_EXACT_VERIFY=1 makes it identical at a
-#                                 decode cost.
+#                                 decode cost (checked again 2026-12-13).
 #   tp-wire: exact, p2p: off      the collectives carry exact bf16 through pinned host memory (no
 #                                 peer-to-peer on Windows). The iHC junction runs as one launch
 #                                 (RADIANCE_HY4_JUNCTION=1 below).

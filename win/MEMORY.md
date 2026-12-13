@@ -73,6 +73,12 @@ in tiers 1 and 2. Two levers matter most:
   Task Manager shows it per GPU. Brilliance reads it per card and, if no adapter answers, uses
   WDDM's rule: `min(0.8 x RAM, max(RAM - 16 GiB, RAM / 2))`. That is 99.67 GiB a card on the test
   machine, and was 153 GiB on a 192 GB machine.
+- **What Windows states is a little under that rule.** On two machines the budget the cards reported
+  was about 0.75 GiB below it: 99.67 against 100.42 GiB on the test machine, and 15.20 against 15.95 GiB
+  on a PC with 31.9 GiB of usable RAM (issue #23). A load also keeps 1 GiB of the process's limit for
+  its staging windows. So on a 32 GB PC (31.1-31.9 GiB usable) one process with one card can plan
+  about 11.8-12.2 GiB of pinned pools, prefix cache and checkpoints; the `-16g` profiles stay at least
+  0.75 GiB under the low end.
 - **Every visible card is charged the whole pin**, whichever card was current when it was made, so a
   process with N cards visible reaches the budget at budget / N.
 - **A process should see only the cards it serves.** Brilliance hides the integrated GPU and the
@@ -153,7 +159,7 @@ less the 6 GiB floor. Your startup report has the real numbers.
 
 | RAM | Budget a card | One process at 1 / 2 / 4 cards | One process a card, in all |
 |---|---|---|---|
-| 32 GB | about 16 GiB | 14 / 6 / 2 GiB | about 12 GiB |
+| 32 GB | about 15 GiB | 13 / 5.5 / 1.7 GiB | about 12 GiB |
 | 64 GB | about 48 GiB | 46 / 22 / 10 GiB | about 44 GiB |
 | 96 GB | about 77 GiB | 75 / 36 / 17 GiB | about 76 GiB |
 | 128 GB | about 100 GiB | 98 / 48 / 23 GiB | about 106 GiB |

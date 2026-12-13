@@ -6,7 +6,7 @@ export const GLOSSARY = {
   gpu: ["GPU and PCI bus", "GPU is your graphics card. The PCI bus number tells cards apart when a PC has more than one; Brilliance picks one if you leave it to the profile."],
   context: ["Context", "How much text the model can see at once, in tokens. A token is about three quarters of a word."],
   parallel: ["Parallel requests", "How many conversations the model serves at the same time. Each one reserves room for its own context."],
-  drafting: ["Drafting", "A small helper model that guesses ahead so replies come faster. Leave it on unless a load fails."],
+  drafting: ["Drafting", "Guessing ahead so replies come faster, by a small helper model or one built into the model file. Off turns every kind off. Leave it on unless a load fails."],
   kv: ["KV cache", "GPU memory that holds the conversation the model has read so far. Longer context needs more of it."],
   quant: ["IQ4R, IQ8R and other quant names", "How tightly the model's weights are compressed, like Q4 and Q8 elsewhere. A lower number is smaller and faster; a higher one keeps more quality."],
   held: ["Held by model", "GPU memory the model reserved when it loaded: its weights plus room for the conversation (context) and several requests at once, set aside up front."],

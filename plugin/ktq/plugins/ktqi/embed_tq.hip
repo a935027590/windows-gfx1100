@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ.
 /* embed_tq.hip -- the device row of embed_tq (embed_tq.h): one workgroup of 128 threads a token, one thread a
  * column of each 128-column block. The decode and the butterfly are the host row's, step for step (the same
  * f32 products and sums in the same order), so the two give the same bits. */
@@ -70,7 +73,9 @@ extern "C" int embed_tq_device_launch(const RadArgs* a, RadStream stream) {
     if (c.M <= 0) return RAD_OK;
     if (c.M > 0x7fffffffLL) return RAD_E_SHAPE;
     const bool use_chain = rad_param_geti(a->p, a->n_p, "chain", 0) != 0 && c.M <= KTQI_CHAIN_MAX_M;
-    if (use_chain) hipLaunchKernelGGL(embed_tq_kernel<r4dchain>, dim3((unsigned)c.M), dim3(128), 0, (hipStream_t)stream, c);
-    else hipLaunchKernelGGL(embed_tq_kernel<R4dUnchained>, dim3((unsigned)c.M), dim3(128), 0, (hipStream_t)stream, c);
-    return hipGetLastError() == hipSuccess ? RAD_OK : RAD_E_DEVICE;
+    const void* fn = use_chain ? (const void*)embed_tq_kernel<r4dchain>
+                               : (const void*)embed_tq_kernel<R4dUnchained>;
+    void* kargs[] = {&c};
+    return hipLaunchKernel(fn, dim3((unsigned)c.M), dim3(128), kargs, 0, (hipStream_t)stream) == hipSuccess
+               ? RAD_OK : RAD_E_DEVICE;
 }

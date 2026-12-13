@@ -1,7 +1,10 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqi_slot_table.h -- lock-free lookup, mutex-guarded insert, and rad_plugin_freed slot
  * recycling for per-(device, stream, output) device counter blocks.
  *
- * Keeps at most kSlots <= 64 live counter blocks per device in a fixed-size open-addressing table
+ * Keeps at most kSlots <= 256 live counter blocks per device in a fixed-size open-addressing table
  * (no heap allocation on the step path). Lookups on published entries take no lock and remain
  * data-race-free under C++20 atomics even while another thread calls freed() during model unload. */
 #ifndef KTQI_SLOT_TABLE_H
@@ -14,7 +17,8 @@
 
 template <int kSlots, int kTabSize = 2048, int kMaxEntries = 1024, int kMaxDevs = 64>
 struct KtqiSlotTable {
-    static_assert(kSlots > 0 && kSlots <= 64, "kSlots fits in uint64_t bitmap");
+    static constexpr int kMaskWords = (kSlots + 63) / 64;
+    static_assert(kSlots > 0 && kSlots <= 256, "kSlots fits in multi-word uint64_t bitmap");
     static_assert((kTabSize & (kTabSize - 1)) == 0, "kTabSize must be a power of two");
     static_assert(kMaxEntries < kTabSize, "table must keep empty slots for probing");
 
@@ -41,7 +45,7 @@ struct KtqiSlotTable {
     Ent tab_[kTabSize];
     Saved keep_[kMaxEntries]{};   /* guarded by mu_; avoids a large stack frame in freed() */
     int n_ = 0;
-    uint64_t used_mask_[kMaxDevs]{};
+    uint64_t used_mask_[kMaxDevs][kMaskWords]{};
 
     static uintptr_t hash_tag(int dev, void* stream, const void* key) {
         const uintptr_t h = (uintptr_t)dev * 0x9E3779B97F4A7C15ull ^
@@ -92,11 +96,19 @@ struct KtqiSlotTable {
             i = (i + 1) & (kTabSize - 1);
         }
         if (n_ >= kMaxEntries) return nullptr;
-        const uint64_t full = (kSlots == 64) ? ~uint64_t(0) : ((uint64_t(1) << kSlots) - 1u);
-        const uint64_t avail = (~used_mask_[dev]) & full;
-        if (!avail) return nullptr;
-        int slot = 0;
-        while (((avail >> slot) & 1u) == 0u) ++slot;
+        int slot = -1;
+        for (int w = 0; w < kMaskWords; ++w) {
+            const int rem = kSlots - w * 64;
+            const uint64_t full = (rem >= 64) ? ~uint64_t(0) : ((uint64_t(1) << rem) - 1u);
+            const uint64_t avail = (~used_mask_[dev][w]) & full;
+            if (avail) {
+                int bit = 0;
+                while (((avail >> bit) & 1u) == 0u) ++bit;
+                slot = w * 64 + bit;
+                break;
+            }
+        }
+        if (slot < 0) return nullptr;
         unsigned* base = get_base();
         if (!base) return nullptr;
         unsigned* ptr = base + (size_t)slot * stride_elems;
@@ -106,7 +118,7 @@ struct KtqiSlotTable {
         tab_[i].slot.store(slot, std::memory_order_relaxed);
         tab_[i].p.store(ptr, std::memory_order_relaxed);
         tab_[i].tag.store(tg, std::memory_order_release);
-        used_mask_[dev] |= (uint64_t(1) << slot);
+        used_mask_[dev][slot / 64] |= (uint64_t(1) << (slot % 64));
         ++n_;
         return ptr;
     }
@@ -150,7 +162,8 @@ struct KtqiSlotTable {
         gen_.fetch_add(1u, std::memory_order_acq_rel);
         std::atomic_thread_fence(std::memory_order_seq_cst);
         for (int i = 0; i < kTabSize; ++i) tab_[i].tag.store(0u, std::memory_order_relaxed);
-        for (int d = 0; d < kMaxDevs; ++d) used_mask_[d] = 0u;
+        for (int d = 0; d < kMaxDevs; ++d)
+            for (int w = 0; w < kMaskWords; ++w) used_mask_[d][w] = 0u;
         n_ = 0;
 
         for (int m = 0; m < n_keep; ++m) {
@@ -162,7 +175,7 @@ struct KtqiSlotTable {
             tab_[j].slot.store(keep_[m].slot, std::memory_order_relaxed);
             tab_[j].p.store(keep_[m].p, std::memory_order_relaxed);
             tab_[j].tag.store(keep_[m].tag, std::memory_order_release);
-            used_mask_[keep_[m].dev] |= (uint64_t(1) << keep_[m].slot);
+            used_mask_[keep_[m].dev][keep_[m].slot / 64] |= (uint64_t(1) << (keep_[m].slot % 64));
             ++n_;
         }
         gen_.fetch_add(1u, std::memory_order_release);

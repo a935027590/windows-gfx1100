@@ -6,8 +6,10 @@
 # 128K tokens of context, four requests at once, an int8 KV cache. DFlash2 speculation at depth 7,
 # each sequence verifying its block up to the first draft unlikely to be kept (draft-window
 # adaptive), as upstream serves this container. Text, tool calls and pictures. Reasoning effort
-# "none" by default: the model still writes a short reasoning block before its answer, which a
-# client's token limit counts. A request raises it with
+# "none" by default, but the model still reasons before it answers, and a client's token limit
+# counts that reasoning: about 30 tokens before a short sum, and 290-760 before a 150-word
+# explanation (2026-12-13). With max_tokens 400 such a request can end at the limit (finish
+# "length") with no answer text at all; send max_tokens 2000 or more. A request raises the effort with
 # "chat_template_kwargs": {"reasoning_effort": "high"} (none, minimal, low, medium, high, xhigh or
 # max, or a number from 0 to 0.99; the template's own default is 0.9).
 #

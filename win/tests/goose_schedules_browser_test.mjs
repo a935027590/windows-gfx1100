@@ -210,7 +210,7 @@ try {
   await evaluate("location.hash = '#benchmarks'");
   await wait(async () => (await text("#bench-results")).includes("Combined decode:") && await ready("#bench-launch"),
     "BetterBench fixture render");
-  assert.equal(await text('label[for="bench-profile"]'), "Benchmark model");
+  assert.match(await text('label[for="bench-profile"]'), /^Model/);
   assert.match(await text("#bench-results"), /Synthetic example/);
   assert(await evaluate(`(() => {
     document.dispatchEvent(new CustomEvent("brilliance:status", { detail: { can_stop: true, stage: "ready" } }));

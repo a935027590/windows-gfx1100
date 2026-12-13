@@ -1391,9 +1391,10 @@ int Engine::declare_sampler(int rank, RadBuilder* b, int64_t logits_width, bool 
     sc.max_tok       = cfg_.max_tok;
     sc.rank          = rank;
     sc.world_size    = cfg_.tp;
-    sc.draft_coupling = cfg_.draft_coupling;
-    sc.draft_verify_block = cfg_.draft_verify_block;
-    sc.draft_verify_traversal = cfg_.draft_verify_traversal;
+    const bool stage0_pipe = pipe_is_first_stage();  // PP2XTP2: hugypufy
+    sc.draft_coupling = cfg_.draft_coupling && !stage0_pipe;
+    sc.draft_verify_block = cfg_.draft_verify_block && !stage0_pipe;
+    sc.draft_verify_traversal = cfg_.draft_verify_traversal && !stage0_pipe;
     RAD_TRY(smp.declare(b, sc));
 
     /* Where the chain writes the sampled ids. The engine declares it because rad-kbench drives the
@@ -2055,6 +2056,15 @@ int Engine::fail_loop(int st) {
  * which gives them; 0 none. Negative, said, where the stage cannot serve: a value other than 0/2 or
  * 1/2, one process a card (PPC-1), chunk slicing (S-02: a slice runs some layers, a stage owns
  * others), or the link or token relay cannot be opened (Brilliance, 0.4.2). */
+bool Engine::pipe_is_first_stage() {  // PP2XTP2: hugypufy
+    const char* e = std::getenv("RADIANCE_PIPE_STAGE");
+    if (!e || !*e) return false;
+    long s = -1, S = 0;
+    char slash = 0, tail = 0;
+    return std::sscanf(e, "%ld%c%ld%c", &s, &slash, &S, &tail) == 3 &&
+           slash == '/' && s == 0 && S >= 2;
+}
+
 int Engine::pipe_role() {  // PP2XTP2: hugypufy
     if (pipe_role_ >= 0) return pipe_role_;
     pipe_role_ = 0;
@@ -2494,7 +2504,8 @@ int Engine::step_loop() {
     const char* probe = std::getenv("RADIANCE_DUMP_BUF");
     const bool probing = (int)log_level() >= (int)Log::Trace && probe && *probe;
     pipelining_ = !cfg_.kld() && !cfg_.calib() && !embedding_ && !probing &&
-                  (serial_drafting() || block_drafting() || cfg_.n_spec <= 0);
+                  (serial_drafting() || block_drafting() || cfg_.n_spec <= 0 ||
+                   cfg_.pipe_remote_drafter);  // PP2XTP2: hugypufy
     early_ids_ = !cfg_.kld() && !embedding_;
     /* A tree's acceptance moves K and V on the card behind the step issued ahead. The KL mode
      * drafts nothing and an embedding model declares no drafter, so no server reaches this today;
@@ -6155,6 +6166,19 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
         gen_ = std::move(d);
         RAD_TRY(rad_dev_set(ranks_[0]->device));
     } else {
+        /* Pipeline stage 0 declares no local drafter (stage 1 owns it and relays proposals over
+         * PipeTokens). Tell the scheduler when the container carries a draft head so stage 0 does
+         * not enable the prompt-lookup-only verify gate, which would disable the batch split.
+         * (Brilliance: qwen4exp_fp8 declares the drafter on both stages, so its depth is above 0
+         * here and the probe does not run; an architecture that leaves it to the last stage, as
+         * upstream's prototype does, takes this path.) */
+        if (pipe_is_first_stage() && cfg_.n_spec > 0 && ranks_[0]->program.drafter.depth <= 0) {  // PP2XTP2: hugypufy
+            RadArchProbe pb{};
+            if (rad_tools_probe(plugins_, meta_, &pb, cfg_.image_gen_max_pixels,
+                                cfg_.image_gen_max_refs) == RAD_OK &&
+                pb.draft_depth > 0)
+                cfg_.pipe_remote_drafter = true;
+        }
         RAD_TRY(sched_.init(ranks_[0]->program, cfg_, kv_iface_.get(), pc_iface_.get(), rio, &geo_));
         sched_.set_cvec_cast(&cvec_cast_);
     }

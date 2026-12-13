@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
 // ktqi_gpu_test.hip -- the ktqi row's device selftest: the row through its plugin ABI (layout / relayout hooks,
 // scratch hook, launch) against the C oracle (common/ktqi_decode.c), plus the decode policies alone. Usage:
 //   ktqi_gpu_test KTQI.so
@@ -156,7 +158,8 @@ static Plugin open_plugin(const char* path, const char* op) {
     P.info = inf();
     for (int i = 0; i < cnt(); ++i) {
         const RadKernelInfo* r = at(i);
-        const int want_ch = r->domain == RAD_DOMAIN_DEVICE ? 2 : 0;
+        const bool prefill_only = r->name && !std::strcmp(r->name, "ktqi_moe_down_gather");
+        const int want_ch = (r->domain == RAD_DOMAIN_DEVICE && !prefill_only) ? 2 : 0;
         if (ch(i) != want_ch) {
             fail(std::string("rad_kernel_chain mismatch on row ") + (r->name ? r->name : "?"));
         }

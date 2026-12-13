@@ -331,9 +331,9 @@ try {
     for (const selector of ["#client-api", "#connected-version", "#log-section", "#download-progress"]) {
       assert(await evalPage($(selector) + ".hidden"), selector);
     }
-    await evalPage("window.__engine = { stage: 'failed', message: 'Radiance exited. See the server log.' }");
-    await wait(() => evalPage($("#connection") + ".textContent === 'Radiance failed'"), "failure state");
-    assert.match(await evalPage($("#chat-engine-status") + ".textContent"), /Radiance exited/);
+    await evalPage("window.__engine = { stage: 'failed', message: 'The server exited. See the server log.' }");
+    await wait(() => evalPage($("#connection") + ".textContent === 'Load failed'"), "failure state");
+    assert.match(await evalPage($("#chat-engine-status") + ".textContent"), /The server exited/);
     await evalPage("window.__engine = null");
     await page.send("Emulation.clearDeviceMetricsOverride");
   }

@@ -544,7 +544,8 @@ int Scheduler::init(Program& prog, const Config& cfg, IKVManager* kv, IPrefixCac
     {
         const RadDrafterDecl& dd = prog.drafter;
         const bool head =
-            (dd.kind == RAD_DRAFT_SERIAL || dd.kind == RAD_DRAFT_BLOCK) && dd.depth > 0;
+            ((dd.kind == RAD_DRAFT_SERIAL || dd.kind == RAD_DRAFT_BLOCK) && dd.depth > 0) ||
+            cfg.pipe_remote_drafter;  // PP2XTP2: hugypufy
         lookup_gate_on_ = cfg.n_spec > 0 && !head;
         lookup_.configure(lookup_gate_on_ ? cfg.n_spec : 0);
         if (lookup_gate_on_)

@@ -188,6 +188,32 @@ class UserData:
                 store_json(self.folder / "preferences.json", prefs)
                 return True
 
+    LOAD_KEYS = {"buses": str, "context": (int, type(None)), "parallel": (int, type(None)), "drafting": str}
+
+    def load_settings(self):
+        """Each profile's last Advanced load settings and GPU buses, checked; damaged entries are dropped."""
+        saved = self.read()["models"].get("settings")
+        result = {}
+        for profile, value in (saved.items() if isinstance(saved, dict) else ()):
+            if (isinstance(profile, str) and isinstance(value, dict) and value.keys() == self.LOAD_KEYS.keys()
+                    and all(type(value[k]) in (t if isinstance(t, tuple) else (t,)) for k, t in self.LOAD_KEYS.items())
+                    and value["drafting"] in ("default", "off")):
+                result[profile] = value
+        return result
+
+    def remember_load(self, choice, settings):
+        """The model selection and that profile's load settings, in one write. Keeps the 64 most recent."""
+        with disk_lock(self.folder):
+            value = self.load("models")
+            recent = [item for item in value["recent"] if item != choice]
+            value["selected"] = choice
+            value["recent"] = [choice, *recent][:10]
+            saved = value.get("settings") if isinstance(value.get("settings"), dict) else {}
+            saved.pop(choice["profile"], None)
+            saved[choice["profile"]] = settings
+            value["settings"] = dict(list(saved.items())[-64:])
+            store_json(self.folder / "models.json", value)
+
     def remember(self, name, choice):
         with disk_lock(self.folder):
             value = self.load(name)

@@ -1,7 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, keptn42, and the radiance contributors
 /* arch_fakes.h -- the recording builder, the run-phase fakes, the step lint and the fixtures the
  * architecture tests share (arch_test.cpp, glm5next_test.cpp).
  *
- * No GPU, no model file, no core. With two-phase construction (spec §3) the whole model is known
+ * No GPU, no model file, no core. With two-phase construction (spec sec. 3) the whole model is known
  * between declare and plan, so a unit test can check what a plugin declares. The fake builder
  * records every decl_weight, decl_buffer, decl_op, buffer use and name-map call, and the fake RadCtx
  * records every issue, so the run phase's order and operands are checked too.
@@ -66,6 +68,7 @@ struct RecOp {
     std::vector<rad_buf>    reads, writes;
     bool                    resolved = true;
     bool                    uses_declared = false;   /* rad_op_reads/writes were called */
+    bool                    optional = false;        /* declared via rad_decl_op_optional */
 };
 struct RecMap {
     std::string              declared;
@@ -275,7 +278,9 @@ extern "C" rad_op rad_decl_op(RadBuilder* b, const char* op, const RadParam* par
 
 extern "C" rad_op rad_decl_op_optional(RadBuilder* b, const char* op, const RadParam* params,
                                        int n_params, const rad_weight* weights, int n_weights) {
-    return rad_decl_op(b, op, params, n_params, weights, n_weights);
+    const rad_op h = rad_decl_op(b, op, params, n_params, weights, n_weights);
+    if (b && !b->ops.empty()) b->ops.back().optional = true;
+    return h;
 }
 
 extern "C" int rad_op_reads(RadBuilder* b, rad_op h, const rad_buf* bufs, int n) {
@@ -761,10 +766,28 @@ extern "C" int rad_memset_async(void* dst, int value, int64_t bytes, RadStream s
     return RAD_OK;
 }
 /* Events complete at once: the fake stream runs nothing. The calibration tap waits on one. */
+namespace rad_fake {
+inline std::function<int(RadEvent)>& fake_event_query_hook() {
+    static std::function<int(RadEvent)> hook;
+    return hook;
+}
+inline std::function<int(RadEvent)>& fake_event_sync_hook() {
+    static std::function<int(RadEvent)> hook;
+    return hook;
+}
+}  /* namespace rad_fake */
 extern "C" int  rad_event_create(RadEvent* out) { if (out) *out = (RadEvent)out; return RAD_OK; }
 extern "C" void rad_event_destroy(RadEvent e)   { (void)e; }
 extern "C" int  rad_event_record(RadEvent e, RadStream s) { (void)e; (void)s; return RAD_OK; }
-extern "C" int  rad_event_sync(RadEvent e)      { (void)e; return RAD_OK; }
+extern "C" int  rad_event_sync(RadEvent e)      {
+    auto& hook = rad_fake::fake_event_sync_hook();
+    return hook ? hook(e) : RAD_OK;
+}
+extern "C" int  rad_event_query(RadEvent e)     {
+    auto& hook = rad_fake::fake_event_query_hook();
+    return hook ? hook(e) : 1;
+}
+extern "C" const char* rad_dev_last_error(void) { return ""; }
 
 /* ==================================================================== fixtures and helpers */
 namespace rad_fake {

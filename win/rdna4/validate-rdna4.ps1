@@ -221,6 +221,25 @@ function Get-Tail([string]$log, [int]$n) {
   $lines = $t.TrimEnd("`r", "`n") -split "`r?`n"
   return (($lines | Select-Object -Last $n) -join "`n")
 }
+# A server log's error and warning lines ("E " and "W " at the start, case-sensitive), in log order:
+# every error, then the latest warnings, up to $most lines in all. A failed start prints its STARTUP
+# REPORT (about 100 lines) after the error that stopped it, so a tail alone misses the cause, such
+# as "E KV pool: ..." before "E startup stopped: out of memory" (issue #22).
+function Get-Problems([string]$text, [int]$most = 60) {
+  if (-not $text) { return '' }
+  $lines = @($text -split "`r?`n")
+  $err = New-Object System.Collections.Generic.List[int]
+  $warn = New-Object System.Collections.Generic.List[int]
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -cmatch '^E ') { $err.Add($i) } elseif ($lines[$i] -cmatch '^W ') { $warn.Add($i) }
+  }
+  $keep = New-Object System.Collections.Generic.List[int]
+  for ($k = [Math]::Max(0, $err.Count - $most); $k -lt $err.Count; $k++) { $keep.Add($err[$k]) }
+  $room = $most - $keep.Count
+  if ($room -gt 0) { for ($k = [Math]::Max(0, $warn.Count - $room); $k -lt $warn.Count; $k++) { $keep.Add($warn[$k]) } }
+  $keep.Sort()
+  return ((@($keep | ForEach-Object { $lines[$_] })) -join "`n")
+}
 # @($list) on a List[object] throws "Argument types do not match" in Windows PowerShell 5.1: use
 # .Count and pipelines on these lists.
 function Get-Overall {
@@ -298,14 +317,28 @@ function Show-Issue {
   Write-Host "     gh issue create --repo $IssueRepo --title `"$((Protect-Text $title) -replace '"', "'")`" --body-file `"$script:ReportPath`""
 }
 
+# The PCI bus in a device's DEVPKEY_Device_LocationInfo, whose words follow the Windows language:
+# "PCI bus 3, device 0, function 0" in English, "PCI-Bus 3, ..." in German (issue
+# #22), "Bus PCI 3, ..." in French. The first number after the word "bus"; -1 when there is none.
+function ConvertFrom-PciLocation([string]$loc) {
+  if ($loc -match '(?i)\bbus\b\D*?(\d+)') { return [int]$Matches[1] }
+  return -1
+}
+# A PnP device's PCI bus: DEVPKEY_Device_BusNumber, a number in every Windows language, else the
+# location text above. -1 when neither reads.
+function Get-PciBusNumber([string]$instanceId) {
+  $n = (Get-PnpDeviceProperty -InstanceId $instanceId -KeyName DEVPKEY_Device_BusNumber -ErrorAction SilentlyContinue).Data
+  if ($null -ne $n -and "$n" -match '^\d+$') { return [int]"$n" }
+  return (ConvertFrom-PciLocation "$((Get-PnpDeviceProperty -InstanceId $instanceId -KeyName DEVPKEY_Device_LocationInfo -ErrorAction SilentlyContinue).Data)")
+}
+
 # The display adapter on a PCI bus, from Windows: its name, its driver version and its VRAM (the
 # driver's HardwareInformation.qwMemorySize; Win32_VideoController's AdapterRAM stops at 4 GiB).
 function Get-CardInfo([int]$bus) {
   $info = [pscustomobject]@{ Name = ''; Driver = ''; VramGiB = 0.0 }
   try {
     foreach ($d in @(Get-PnpDevice -Class Display -PresentOnly -ErrorAction Stop)) {
-      $loc = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_LocationInfo -ErrorAction SilentlyContinue).Data)"
-      if ($loc -notmatch '^PCI bus (\d+),' -or [int]$Matches[1] -ne $bus) { continue }
+      if ((Get-PciBusNumber $d.InstanceId) -ne $bus) { continue }
       $info.Name = "$($d.FriendlyName)"
       $info.Driver = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_DriverVersion -ErrorAction SilentlyContinue).Data)"
       $drv = "$((Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName DEVPKEY_Device_Driver -ErrorAction SilentlyContinue).Data)"
@@ -394,6 +427,7 @@ function Test-ModelServe([string]$prof, [string]$file, [string]$prefix, [string]
   if ($rc -ne 0 -or -not $srvPid) {
     Add-Result $mStep fail "serve.ps1 $prof exit $rc, no server process"
     Add-Excerpt "serve.ps1 $prof (start)" (Get-Tail $startLog 30)
+    Add-Excerpt "$prof server log (errors and warnings)" (Get-Problems (Read-Log $srvLog))
     Add-Excerpt "$prof server log (the end)" (Get-Tail $srvLog 40)
     foreach ($s in $cStep, $sStep) { Add-Result $s skip 'no server' }
     return
@@ -448,7 +482,10 @@ function Test-ModelServe([string]$prof, [string]$file, [string]$prefix, [string]
     Add-Result $sStep fail "the server (pid $srvPid) is still running after Ctrl-Break; left running, never ended by force"
     Say "The server (process $srvPid) did not stop. Do not end it by force: run tools\stop-server.ps1 -ProcessId $srvPid again, or restart Windows."
   } else { Add-Result $sStep fail "the log ends: $exitLine" }
-  Add-Excerpt "$prof server log (the start report)" ((@($srv -split "`r?`n" | Where-Object { $_ -match '^serve:|device|kernel plugin|model |listening|warn|W |E ' } | Select-Object -First 40)) -join "`n")
+  # The level prefixes are case-sensitive and anchored ("W " and "E " start a warning or an error
+  # line): matched without case, any line holding "w " or "e " filled the excerpt (issue #22).
+  Add-Excerpt "$prof server log (the start report)" ((@($srv -split "`r?`n" | Where-Object { $_ -cmatch '^serve:|^[WE] ' -or $_ -match 'device|kernel plugin|model |listening' } | Select-Object -First 40)) -join "`n")
+  Add-Excerpt "$prof server log (errors and warnings)" (Get-Problems $srv)
   Add-Excerpt "$prof server log (the end)" (Get-Tail $srvLog 15)
   Add-Excerpt "stop-server.ps1 ($prof)" (Get-Tail $stopLog 10)
 }

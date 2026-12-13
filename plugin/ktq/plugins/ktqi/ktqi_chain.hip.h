@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqi_chain.hip.h -- ABI 48 kernel chaining wait and completion for ktqi (RadKernelChainFn,
  * rad_abi.h).
  *
@@ -40,6 +43,13 @@ struct R4dChainRec {
     unsigned long long  check;
 };
 
+/* Empty the scalar D-cache ahead of reading RadChainRec at kernarg + 992 on GFX12 (PR #1104). */
+__device__ __forceinline__ void r4d_chain_flush_scalar() {
+#if defined(__GFX12__)
+    asm volatile("s_dcache_inv\n\ts_wait_kmcnt 0x0" ::: "memory");
+#endif
+}
+
 /* Re-read from kernarg at both ends so no pointer stays live across the kernel body. */
 __device__ __forceinline__ const R4dChainRec* r4d_chain_rec() {
     const R4dChainRec* r = (const R4dChainRec*)((const char*)__builtin_amdgcn_kernarg_segment_ptr() +
@@ -76,6 +86,9 @@ __device__ __forceinline__ void r4d_chain_acquire(bool scalar = true) {
 
 template <bool Scalar>
 __device__ __forceinline__ void r4d_chain_wait_impl() {
+#ifndef R4D_CHAIN_SURVEY_NO_SCALAR
+    r4d_chain_flush_scalar();
+#endif
     const R4dChainRec* r = r4d_chain_rec();
     if (!r) return;
     /* All ktqi kernels launch 1D blocks (blockDim.y == 1, blockDim.z == 1); checking only

@@ -210,7 +210,7 @@ class SwitchingTests(unittest.TestCase):
         with self.assertRaisesRegex(GooseError, "ready model"):
             self.send("must stay unsent")
         self.assertIsNone(self.app.chat.provider_session(token, self.app.generation))
-        with self.assertRaisesRegex(GooseError, "running Radiance model changed"):
+        with self.assertRaisesRegex(GooseError, "running model changed"):
             self.pick(LOCAL_PROVIDER, "other-local", local_engine=self.app.generation - 1)
         result = self.pick(LOCAL_PROVIDER, "other-local", local_engine=self.app.generation)
         self.assertEqual(self.session.locator, source)
@@ -222,7 +222,7 @@ class SwitchingTests(unittest.TestCase):
 
     def test_running_model_shortcut_keeps_external_chats_and_uses_explicit_local_provider(self):
         self.pick("openai", "gpt-4o", confirmed=True)
-        with self.assertRaisesRegex(GooseError, "chat or running Radiance model changed"):
+        with self.assertRaisesRegex(GooseError, "chat or running model changed"):
             self.pick(LOCAL_PROVIDER, "small", local_engine=self.app.generation)
         with self.assertRaisesRegex(GooseError, "chat opened"):
             self.app.chat_session("small", local_engine=self.app.generation)

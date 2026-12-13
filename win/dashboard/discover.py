@@ -36,6 +36,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from catalog import profile_gpus
 from user_data import store_json
 
 HUB = "https://huggingface.co"
@@ -289,19 +290,27 @@ def fit(file_bytes, adapters):
             "cards_needed": used if enough else max(len(cards) + 1, math.ceil(need / cards[0]))}
 
 
+def item_gpus(item):
+    """The GPUs a catalog entry uses (catalog.profile_gpus): its tp, or stages x tp for a pipeline profile."""
+    gpus = item.get("gpus")
+    if type(gpus) is int and gpus > 0:
+        return gpus
+    return profile_gpus((item.get("entries") or [{}])[0].get("defaults", {}).get("tp", 1), bool(item.get("pipeline")))
+
+
 def profile_fit(item, adapters, host_total=None):
     """The fit hint for a profile, shared by Local Models and Discover so they never disagree.
 
-    The profile's card count (tp) is measured, so it decides first. A profile that keeps experts in
-    host RAM (placement: expert_tiered) is then checked against host RAM, using the same estimate as a
-    model switch. Any other profile is checked against VRAM: its download, split over its cards, should
-    be at most 1.5 times the smallest of those cards (KV cache and runtime need the rest of the room
-    only when the weights are that small). Unknown when this PC reports no usable card."""
+    The profile's card count is measured, so it decides first: its tp, or stages x tp for a pipeline
+    profile (PP2xTP2 runs two TP2 stages on four cards). A profile that caps what it asks of
+    each card (memory: gpu-memory-mib, as the -16g layouts do) needs cards at least that large. A profile
+    that keeps experts in host RAM (placement: expert_tiered) is then checked against host RAM, using the
+    same estimate as a model switch. Any other profile is checked against VRAM: its download (or the
+    detected file on this PC), split over its cards, should be at most 1.5 times the smallest of those
+    cards (KV cache and runtime need the rest of the room only when the weights are that small). Unknown
+    when this PC reports no usable card, or when the model's size isn't known."""
     entry = (item.get("entries") or [{}])[0]
-    try:
-        tp = max(1, int(entry.get("defaults", {}).get("tp", 1)))
-    except (TypeError, ValueError):
-        tp = 1
+    tp = item_gpus(item)
     cards = model_cards(adapters)
     result = {"state": "unknown", "cards": len(cards), "cards_needed": tp, "vram_bytes": sum(cards),
               "need_bytes": None, "host_need_bytes": None, "reason": "", "source": "profile"}
@@ -311,6 +320,15 @@ def profile_fit(item, adapters, host_total=None):
     if tp > len(cards):
         return {**result, "state": "short",
                 "reason": f"Needs {tp} GPUs (this PC has {len(cards)})."}
+    smallest = cards[tp - 1]
+    cap = item.get("gpu_memory_mib")
+    cap = cap << 20 if type(cap) is int and cap > 0 else None
+    if cap is not None and cap > smallest:
+        return {**result, "state": "short",
+                "reason": f"Needs more GPU memory: uses up to {round(cap / GIB)} GiB per card on {round(smallest / GIB)} GiB cards."}
+    # A layout made for smaller cards still runs on a larger one; say so, since it leaves memory unused.
+    smaller = (f"Made for smaller cards: uses up to {round(cap / GIB)} GiB of each {round(smallest / GIB)} GiB card."
+               if cap is not None and smallest >= 1.5 * cap else "")
     size = item.get("download_gib")
     if entry.get("placement") == "expert_tiered":
         need = item.get("host_bytes")
@@ -318,16 +336,39 @@ def profile_fit(item, adapters, host_total=None):
         if type(need) is int and type(host_total) is int and host_total < need:
             return {**result, "state": "short",
                     "reason": f"Needs about {round(need / GIB)} GiB of system RAM (this PC has {round(host_total / GIB)} GiB)."}
-        return {**result, "state": "fits", "reason": "Keeps part of the model in system RAM."}
+        return {**result, "state": "fits",
+                "reason": " ".join(filter(None, ["Keeps part of the model in system RAM.", smaller]))}
     if not isinstance(size, (int, float)) or isinstance(size, bool) or size <= 0:
-        return {**result, "state": "fits" if tp <= len(cards) else "short"}
+        detected = entry.get("detected_bytes")
+        size = detected / GIB if type(detected) is int and detected > 0 else None
+    if size is None:
+        return {**result, "reason": "Download size unknown."}
     need = size * GIB / tp
-    smallest = cards[tp - 1]
     result["need_bytes"] = int(size * GIB)
     if need > 1.5 * smallest:
         return {**result, "state": "short",
                 "reason": f"Needs more GPU memory: about {round(need / GIB)} GiB of weights per card on {round(smallest / GIB)} GiB cards."}
-    return {**result, "state": "fits"}
+    return {**result, "state": "fits", "reason": smaller}
+
+
+def best_profile(entries, adapters, host_total=None, cards_needed=None):
+    """Of several catalog entries for one model file, the one to offer: the same ranking for Discover's
+    Download and Local Models' Local files, so a shared file never opens a layout made for other cards."""
+    if not entries:
+        return None
+    cards = len(model_cards(adapters))
+    largest = model_cards(adapters)[0] if cards else 0
+
+    def key(entry):
+        facts = profile_facts(entry)
+        fit = profile_fit(entry, adapters, host_total)
+        cap = entry.get("gpu_memory_mib")
+        room = cap << 20 if type(cap) is int and cap > 0 and (cap << 20) < largest else largest
+        too_many = cards > 0 and facts["tp"] > cards
+        too_few = cards_needed is not None and facts["tp"] < cards_needed
+        return (bool(entry.get("pipeline")), too_many, fit["state"] == "short", too_few,
+                facts["source"] != "Built-in", not facts["recommended"], -room, facts["tp"], facts["profile"])
+    return min(entries, key=key)
 
 
 def shipped_plugins(win):
@@ -349,10 +390,7 @@ def profile_facts(entry):
     text = " ".join([entry["profile"], configured.rsplit("/", 1)[-1],
                      model["repo"].split("/", 1)[-1] if model else ""]).lower()
     found = family(text)
-    try:
-        tp = int(entry["entries"][0]["defaults"].get("tp", "1"))
-    except ValueError:
-        tp = 1
+    tp = item_gpus(entry)   # the GPUs it uses: stages x tp for a pipeline profile
     return {"profile": entry["profile"], "title": entry["title"], "source": entry["source"],
             "recommended": bool(entry.get("recommended")), "tp": tp, "capability": entry["entries"][0]["capability"],
             "detected": bool(entry["entries"][0]["detected"]),
@@ -362,12 +400,11 @@ def profile_facts(entry):
                            if d["kind"] in ("draft", "sidecar")}}
 
 
-def choose_profile(candidates, cards, cards_needed):
-    def key(p):
-        too_many = cards is not None and cards > 0 and p["tp"] > cards
-        too_few = cards_needed is not None and p["tp"] < cards_needed
-        return (too_many, too_few, p["source"] != "Built-in", not p["recommended"], p["tp"], p["profile"])
-    return sorted(candidates, key=key)[0] if candidates else None
+def choose_profile(candidates, entries, adapters, host_total, cards_needed):
+    """best_profile over Discover's candidate facts (each names its catalog entry by profile)."""
+    by_name = {entry["profile"]: entry for entry in entries}
+    best = best_profile([by_name[p["profile"]] for p in candidates], adapters, host_total, cards_needed)
+    return next(p for p in candidates if p["profile"] == best["profile"]) if best else None
 
 
 def describe(repo, profiles, plugins, adapters, host_total=None):
@@ -405,7 +442,7 @@ def describe(repo, profiles, plugins, adapters, host_total=None):
     action = {"mode": None, "reason": ""}
     exact_for_file = [p for p in exact if p["file"] in (None, shown["file"])]
     if exact_for_file:
-        chosen = choose_profile(exact_for_file, cards, sizing["cards_needed"])
+        chosen = choose_profile(exact_for_file, profiles, adapters, host_total, sizing["cards_needed"])
         action = {"mode": "profile", "profile": chosen["profile"], "title": chosen["title"],
                   "detected": chosen["detected"]}
         # A shipped profile's own hint (its measured card count, host RAM or VRAM) beats the size rule,
@@ -430,7 +467,7 @@ def describe(repo, profiles, plugins, adapters, host_total=None):
         candidates = [p for p in facts if p["family"] == fam["key"] and p["source"] == "Built-in"
                       and p["repo"] and not p["capability"] and (not size or not p["scale"] or p["scale"] == size)]
         candidates = [p for p in candidates if not cards or p["tp"] <= cards] or ([] if cards else candidates)
-        chosen = choose_profile(candidates, cards, sizing["cards_needed"])
+        chosen = choose_profile(candidates, profiles, adapters, host_total, sizing["cards_needed"])
         if chosen:
             action = {"mode": "community", "profile": chosen["profile"], "title": chosen["title"]}
         else:

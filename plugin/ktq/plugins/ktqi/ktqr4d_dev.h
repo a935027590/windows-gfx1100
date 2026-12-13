@@ -1,9 +1,12 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqr4d_dev.h -- what the C host side (nt.c) hands the device side (ktqi_nt.hip.h): one plain
  * struct of kernel arguments and the extern "C" entry that launches it. No radiance types cross
  * this line except RadStream (an opaque pointer), so the .hip file needs nothing of rad_plugin.h.
  *
  * The struct is the kernel's argument block, passed by value: it has to stay under the engine's
- * 768-byte kernel-argument limit (docs/PLUGIN.md §5). Today it is about 240 bytes. */
+ * 768-byte kernel-argument limit (radiance:docs/PLUGIN.md sec. 5). Today it is about 240 bytes. */
 #ifndef KTQR4D_DEV_H
 #define KTQR4D_DEV_H
 
@@ -31,12 +34,19 @@ typedef struct Ktqr4dCls {
     const void* suh1;       /* f16 [cols], gate_up only (the up half's input scales) */
     const void* svh;        /* f16 [rows] */
     const void* dn_suh;     /* f16 [rows / 2], gate_up with h_rot only: DOWN's suh of the same experts (v3 EPI 1) */
-    int64_t     codes_s0, suh_s0, suh1_s0, svh_s0, dn_suh_s0;
+    uint32_t    codes_s0, suh_s0, suh1_s0, svh_s0, dn_suh_s0;
     int32_t     rows, cols; /* this class's [N, K]; gate_up rows = 2 * width (gate then up) */
 } Ktqr4dCls;
 
+/* Dense GEMM header (1 class record, cls[0] only): keeps KtqiGemm well under the 768 B AQL kernarg cap. */
+typedef struct Ktqr4dDenseGemm {
+    Ktqr4dCls     cls[1];
+#include "ktqr4d_gemm_fields.h"
+} Ktqr4dDenseGemm;
+
+/* Routed MoE header (up to 4 classes for _mod4 ETP). */
 typedef struct Ktqr4dGemm {
-    Ktqr4dCls     cls[2];
+    Ktqr4dCls     cls[4];
 #include "ktqr4d_gemm_fields.h"
 } Ktqr4dGemm;
 

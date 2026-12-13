@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
 // bench_twopass.hip -- the two-pass prefill's timing driver at Qwen3.8-27B's trunk shapes: the ktqi op
 // through its plugin ABI, f16 row against A8 row, and the A8 path's three passes alone. Usage:
 //   bench_twopass KTQI.so [--rate 4] [--codebook mad] [--reps 20] [--shapes gate_up,down,...,head]
@@ -162,9 +164,9 @@ static Stat time_it(F&& f, int reps) {
 
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: bench_twopass KTQI.so [--rate 4] [--codebook mad] [--reps 20] [--shapes a,b] [--m M[,M...] | --sweep] [--modes f16,a8,a8x,a8q,phases]\n"
-                                   "       [--csv FILE] [--cold] [--burst N] [--ksplit N] [--decprep 1|2] [--fuseoff] [--i8v 1|2] [--dims NAME:N:K[:s],...]\n"); return 2; }
+                                   "       [--csv FILE] [--cold] [--burst N] [--ksplit N] [--decprep 1|2] [--fuseoff] [--i8v 1|2] [--chunk-mb N] [--a8min N] [--dims NAME:N:K[:s],...]\n"); return 2; }
     std::string rate = "4", shapes = "", modes = "f16,a8,a8x,phases", csvp = "";
-    int reps = 20, KSPLIT = 0, DECPREP = 0, FUSEOFF = 0, I8V = 0;
+    int reps = 20, KSPLIT = 0, DECPREP = 0, FUSEOFF = 0, I8V = 0, CHUNK_MB = 0, A8MIN = 0;
     std::vector<int> Ms = { 2048 };
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
@@ -195,6 +197,8 @@ int main(int argc, char** argv) {
         else if (a == "--decprep") DECPREP = std::atoi(val().c_str());   // the KTQI_PIN_DEC_PREP pin: 1 GSCR, 2 rows rotated once
         else if (a == "--fuseoff") FUSEOFF = 1;   // the KTQI_PIN_A8_FUSE_OFF pin: the A8 path's two passes (wdec8, then the GEMM)
         else if (a == "--i8v") I8V = std::atoi(val().c_str());   // the KTQI_PIN_INT8_VERIFY pin: 1 int8 rows at 17 .. 128 rows, 2 off
+        else if (a == "--chunk-mb") CHUNK_MB = std::atoi(val().c_str());   // the KTQI_PIN_A8_CHUNK_MB pin: MiB chunk for wdec8 scratch
+        else if (a == "--a8min") A8MIN = std::atoi(val().c_str());   // the KTQI_PIN_A8_MIN_ROWS pin: minimum rows for A8 dispatch
         else if (a == "--m") {   // one M or a list: 1,4,16
             const std::string v = val();
             Ms.clear();
@@ -216,6 +220,8 @@ int main(int argc, char** argv) {
     if (DECPREP > 0) test_pin(KTQI_PIN_DEC_PREP, DECPREP);
     if (FUSEOFF) test_pin(KTQI_PIN_A8_FUSE_OFF, 1);
     if (I8V > 0) test_pin(KTQI_PIN_INT8_VERIFY, I8V);
+    if (CHUNK_MB > 0) test_pin(KTQI_PIN_A8_CHUNK_MB, CHUNK_MB);
+    if (A8MIN > 0) test_pin(KTQI_PIN_A8_MIN_ROWS, A8MIN);
     hipDeviceProp_t prop;
     HIPCHECK(hipGetDeviceProperties(&prop, 0));
     const int cbi = ktqi_codebook_from_name(CB.c_str());

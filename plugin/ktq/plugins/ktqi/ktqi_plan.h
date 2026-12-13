@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 /* ktqi_plan.h -- the per-lane bit plan of KTQ's decode (fractional K = KA + n/16, sub-1 salted 0-bit reads),
  * generalizing Plan<BITS> (ktqr4d_common.hip.h). Plain C, used by the HIP kernels (__device__, the rate
  * arrives at run time) and by the host test (tests/ktqi_plan_test.c), which emulates the lane's extraction and checks

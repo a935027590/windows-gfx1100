@@ -193,7 +193,10 @@ function ConvertTo-UpdVersion([string]$s) {
   if ($s -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$') { return $null }
   return [pscustomobject]@{ Text = $s; N = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]); Pre = "$($Matches[4])" }
 }
-# -1, 0 or 1, as semantic versions order: a pre-release sorts before its release.
+# -1, 0 or 1, as semantic versions order: a pre-release sorts before its release. Releases after 0.4.6
+# are named by their ship date (2026.12.13), three numbers like the rest, so every date version sorts
+# above 0.4.6 and every 0.x. win\tools\brl_version.py is the same rule for the release tools, and
+# brl_version_test.py checks that the two agree.
 function Compare-UpdVersion($a, $b) {
   for ($i = 0; $i -lt 3; $i++) { if ($a.N[$i] -ne $b.N[$i]) { return $(if ($a.N[$i] -lt $b.N[$i]) { -1 } else { 1 }) } }
   if ($a.Pre -eq $b.Pre) { return 0 }

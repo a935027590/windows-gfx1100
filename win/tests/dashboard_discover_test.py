@@ -348,9 +348,29 @@ class BadgeTests(unittest.TestCase):
         paired = describe(repo, [gemma12, gemma31], PLUGINS, CARDS)
         self.assertEqual((paired["action"]["mode"], paired["action"]["profile"]), ("community", "gemma4-31b-1card"))
 
+    def test_pipeline_rows_count_stages_times_tp(self):
+        # flashnext-pp2tp2 is two TP2 stages (tools\serve-pipe.ps1): four GPUs, about 28 GiB of weights a card.
+        repo, file = "StillDeadcode/qwen3.8-next-flash-iqr-v4", "qwen3.8-next-flash-iqr-v4.rad"
+        pipe = {**profile("experimental/flashnext-pp2tp2", repo, file, tp=2, title="Qwen3.8-Flash-Next",
+                          source="Experimental"), "pipeline": True, "gpus": 4}
+        pipe["entries"][0]["detected_bytes"] = int(113.32 * GIB)   # on this PC: the profile's own fit applies
+        row = describe(normalize(entry(repo, [file], sizes={file: int(113.32 * GIB)})), [pipe], PLUGINS, CARDS)
+        self.assertEqual(row["action"]["profile"], "experimental/flashnext-pp2tp2")
+        self.assertEqual((row["badge"], row["fit"]["source"], row["fit"]["cards_needed"]), ("fits", "profile", 4))
+        fit4 = discover.profile_fit(pipe, CARDS)
+        self.assertEqual((fit4["state"], fit4["cards_needed"]), ("fits", 4))
+        two = discover.profile_fit(pipe, CARDS[:2])
+        self.assertEqual((two["state"], two["reason"]), ("short", "Needs 4 GPUs (this PC has 2)."))
+        # Without the catalog's gpus field (an older reply), the pipeline marker still doubles tp.
+        bare = {k: v for k, v in pipe.items() if k != "gpus"}
+        self.assertEqual(discover.item_gpus(bare), 4)
+        self.assertEqual(discover.profile_facts(bare)["tp"], 4)
+        self.assertEqual(discover.item_gpus(QWEN4_2), 2)
+
     def test_split_container_row_downloads_through_the_part_join(self):
         deepseek = profile("deepseek41-4card", "dad-vibes/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-rad",
                            "deepseek-v4.1-flash-1017-ud-iq1_s-dspark-q8_0.rad", tp=4, title="DeepSeek-V4.1-Flash")
+        deepseek["entries"][0]["placement"] = "expert_tiered"   # as the shipped profile: experts in host RAM
         split = normalize(FIXTURE["deepseek_split_detail"])
         row = describe(split, [deepseek], PLUGINS, CARDS)
         self.assertEqual((row["file"], row["parts"]), ("deepseek-v4.1-flash-1017-ud-iq1_s-dspark-q8_0.rad", 26))

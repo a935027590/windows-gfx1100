@@ -175,6 +175,7 @@ private:
     std::map<std::string, std::string> draft_for_;       /* model -> BRILLIANCE_MODEL_DRAFT's off or file */
     std::map<std::string, std::string> sidecar_for_;     /* model -> BRILLIANCE_MODEL_SIDECAR's off or file */
     std::map<std::string, std::string> template_for_;    /* model -> BRILLIANCE_MODEL_TEMPLATE's off or file */
+    std::map<std::string, std::string> adapter_for_;     /* model -> BRILLIANCE_MODEL_ADAPTER's file */
 
     std::string where(Node n) const {
         const ryml::Location loc = n.location(parser_);
@@ -453,7 +454,12 @@ int Reader::read_server(const Item& sec, FleetConfig* out) {
  *   BRILLIANCE_MODEL_TEMPLATE   a model's chat template file (its override-chat-template:), the same
  *                               form: NAME=off serves it with the container's own template, NAME=FILE
  *                               replaces it (serve.ps1's template check: a template fetched, or found
- *                               beside the model, when the profile's path is not there). */
+ *                               beside the model, when the profile's path is not there).
+ *   BRILLIANCE_MODEL_ADAPTER    a Looper model's adapter file (its plugin-options looper-adapter:), the
+ *                               same form, NAME=FILE only: it replaces the looper-adapter: the model
+ *                               already sets (serve.ps1's adapter check: an adapter fetched, or found in
+ *                               the model folder by its Hub repository, when the profile's path is not
+ *                               there). A model that sets no looper-adapter: is refused, not given one. */
 int Reader::server_overrides() {
     auto drop = [this](const char* flag) {
         for (size_t i = 0; i < shared_args_.size();) {
@@ -537,7 +543,8 @@ int Reader::model_target(const Item& models, const std::vector<Item>& entries) {
                              names + ")");
 }
 
-/* Brilliance: BRILLIANCE_MODEL_DRAFT, BRILLIANCE_MODEL_SIDECAR and BRILLIANCE_MODEL_TEMPLATE, read once
+/* Brilliance: BRILLIANCE_MODEL_DRAFT, BRILLIANCE_MODEL_SIDECAR, BRILLIANCE_MODEL_TEMPLATE and
+ * BRILLIANCE_MODEL_ADAPTER, read once
  * the models are listed:
  * each item NAME=off or NAME=FILE (the first '=' splits it when what precedes it names a model), or,
  * with one model, a bare off or FILE. A name that is not a model, an empty value, or a bare item beside
@@ -547,7 +554,15 @@ int Reader::draft_target(const Item& models, const std::vector<Item>& entries) {
         return s;
     if (int s = per_model_files("BRILLIANCE_MODEL_SIDECAR", "a weight sidecar", models, entries, &sidecar_for_); s < 0)
         return s;
-    return per_model_files("BRILLIANCE_MODEL_TEMPLATE", "a chat template file", models, entries, &template_for_);
+    if (int s = per_model_files("BRILLIANCE_MODEL_TEMPLATE", "a chat template file", models, entries, &template_for_); s < 0)
+        return s;
+    if (int s = per_model_files("BRILLIANCE_MODEL_ADAPTER", "a Looper adapter file", models, entries, &adapter_for_); s < 0)
+        return s;
+    for (const auto& [name, file] : adapter_for_)
+        if (file == "off")
+            return fail(models.node, "BRILLIANCE_MODEL_ADAPTER gives " + name + " 'off'; it takes an adapter "
+                                     "file (set looper-mode: off in the profile to serve the stock program)");
+    return RAD_OK;
 }
 
 int Reader::per_model_files(const char* var, const char* what, const Item& models,
@@ -1105,6 +1120,23 @@ int Reader::build_model(const std::string& name, Node at, const std::vector<Item
         given[flags_.at(it->key)->name] = it->path;
     }
     model_overrides(name, &args, &given);
+    /* BRILLIANCE_MODEL_ADAPTER: the file replaces the looper-adapter: this model already sets, in
+     * whichever plugin's options set it (the Looper's qwen4exp_fp8). */
+    if (const auto a = adapter_for_.find(name); a != adapter_for_.end()) {
+        bool replaced = false;
+        for (auto& [plugin, keys] : e->cfg.plugin_options) {
+            const auto k = keys.find("looper-adapter");
+            if (k == keys.end()) continue;
+            k->second.value = a->second;
+            k->second.where = "environment";
+            k->second.path = "BRILLIANCE_MODEL_ADAPTER";
+            k->second.per_model = true;
+            replaced = true;
+        }
+        if (!replaced)
+            return fail(at, "BRILLIANCE_MODEL_ADAPTER gives models." + name + " an adapter file, and it "
+                            "sets no looper-adapter: under plugin-options to replace");
+    }
 
     std::vector<std::string> argv_store{ "radiance" };
     argv_store.insert(argv_store.end(), args.begin(), args.end());

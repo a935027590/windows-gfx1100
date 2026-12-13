@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, keptn42, and the radiance contributors
 /* ktq_arch_m1_test.cpp -- host unit tests for common/ktq_arch contracts:
  *   1. decl_ktq_weight_span with RAD_SHARD_COL (TP4 uneven spans, stacked suh.1, and 128-col alignment refusals).
  *   2. MoeQKTQ with ungated && expert_ktqi (probe, declare with src.norm == nullptr, moe_ktq_up + moe_ktq_down,
@@ -1285,7 +1287,8 @@ static void test_moe_ktqi_width_sharded() {
             assert(b.weights[moe.ktq_bank.dn[p][0] - 1].d.shard == RAD_SHARD_NONE);
     }
 
-    /* 4. Refusals: ff_hi > 0, ff_hi4 > 0, and n_ff_exp % 128 != 0. */
+    /* 4. Refusals: ff_hi > 0 (2-class without ff_hi4), and n_ff_exp % 128 != 0;
+     *    4-class _mod4 (ff_hi4 > 0) is supported via ktq_bank.declare_mod4(). */
     auto expect_refusal = [&](int64_t F, bool set_hi2, bool set_hi4, int want_rc) {
         const int64_t NE = 8, D = 512, TOPK = 4, ROWS = 16;
         RadBuilder b = make_gated_builder(NE, 768, D);
@@ -1299,6 +1302,7 @@ static void test_moe_ktqi_width_sharded() {
             src.cfg.ff_lo[1] = 0; src.cfg.ff_hi[1] = F;
         }
         if (set_hi4) {
+            src.cfg.n_ff_exp_full = 768;
             for (int q = 0; q < 4; ++q) { src.cfg.ff_lo4[q] = 0; src.cfg.ff_hi4[q] = F; }
         }
         src.cfg.sigmoid_router = 1; src.cfg.no_reduce = 1; src.cfg.rows = ROWS;
@@ -1313,7 +1317,7 @@ static void test_moe_ktqi_width_sharded() {
         assert(rc == want_rc);
     };
     expect_refusal(256, true, false, RAD_E_UNSUPPORTED);
-    expect_refusal(256, false, true, RAD_E_UNSUPPORTED);
+    expect_refusal(256, false, true, RAD_OK);
     expect_refusal(192, false, false, RAD_E_INVAL);
     {
         RadBuilder b = make_gated_builder(8, 1024, 512);
@@ -1331,7 +1335,7 @@ static void test_moe_ktqi_width_sharded() {
         assert(moe.declare(&b, nm, g, 0, w, src, false, false) == RAD_OK);
         moe.c.n_ff_exp = 192;
         b.seen_bufs.erase("blk.0.moe_ktqi_h");
-        assert(moe.declare_ktqi(&b, nm, 0) == RAD_E_SHAPE);
+        assert(moe.declare_ktqi(&b, nm, 0, { 0, 1, 2, 3, 4, 5, 6, 7 }) == RAD_E_SHAPE);
     }
 
     std::printf("  -> OK\n");
@@ -1829,6 +1833,49 @@ static void test_ktq_dual_read_compat() {
         assert(ro && rad_fake::pstr(ro, "act") == "a8g128" && rad_fake::pstr(ro, "rate") == "3");
     }
 
+    /* 2b. Wildcard ktq.act.* / exl3.act.* fallback and exact-weight override precedence */
+    {
+        const char* wkeys[] = {
+            "ktq.act.*",
+            "exl3.act.*",
+            "ktq.act.blk.0.override_f16.weight",
+            "exl3.act.blk.0.override_a8t.weight",
+        };
+        const char* wvals[] = {
+            "a8g128",
+            "f16",
+            "f16",
+            "a8t",
+        };
+        RadModelMeta wmeta{};
+        wmeta.n_kv = (int)(sizeof wkeys / sizeof wkeys[0]);
+        wmeta.kv_key = wkeys;
+        wmeta.kv_val = wvals;
+        KtqActScope wscope(&wmeta, "ktq_test");
+        char act[KTQ_ACT_STR] = "";
+        assert(ktq_act_of("blk.0.any_weight.weight", act) == RAD_OK && std::strcmp(act, "a8g128") == 0);
+        assert(ktq_act_of("blk.0.override_f16.weight", act) == RAD_OK && std::strcmp(act, "f16") == 0);
+        assert(ktq_act_of("blk.0.override_a8t.weight", act) == RAD_OK && std::strcmp(act, "a8t") == 0);
+
+        const char* lkeys[] = { "exl3.act.*" };
+        const char* lvals[] = { "a8g128" };
+        RadModelMeta lmeta{};
+        lmeta.n_kv = 1;
+        lmeta.kv_key = lkeys;
+        lmeta.kv_val = lvals;
+        KtqActScope lscope(&lmeta, "ktq_test");
+        assert(ktq_act_of("blk.1.any_weight.weight", act) == RAD_OK && std::strcmp(act, "a8g128") == 0);
+
+        const char* bkeys[] = { "ktq.act.*" };
+        const char* bvals[] = { "invalid_wildcard" };
+        RadModelMeta bmeta{};
+        bmeta.n_kv = 1;
+        bmeta.kv_key = bkeys;
+        bmeta.kv_val = bvals;
+        KtqActScope bscope(&bmeta, "ktq_test");
+        assert(rad_fake::stderr_of_rc([&] { return ktq_act_of("blk.2.any_weight.weight", act); }) == RAD_E_FORMAT);
+    }
+
     /* 3. MoE routed + shared dual-read with legacy "exl3i" container encodings */
     {
         const int64_t NE = 4, F = 256, D = 256, TOPK = 2, ROWS = 8;
@@ -1934,7 +1981,11 @@ static void test_kernel_opts_rules() {
     assert(cap > 5.0 && cap < 6.0);
     o = ktq_kernel_opts_from(sv, "qwen35_ktq");
     assert(o.int8_verify == 1 && o.int8_verify_src == KTQ_KOPT_AUTO);      /* 5.00 bpw: on */
+    o = ktq_kernel_opts_from(sv, "ricursive_ktq");
+    assert(o.int8_verify == 1 && o.int8_verify_src == KTQ_KOPT_AUTO);      /* ricursive_ktq 5.00 bpw: on */
     o = ktq_kernel_opts_from(sv, "gemma4_ktq");
+    assert(o.int8_verify == 1 && o.int8_verify_src == KTQ_KOPT_AUTO);      /* gemma4_ktq: 5.00 bpw -> on */
+    o = ktq_kernel_opts_from(sv, "other_ktq");
     assert(o.int8_verify == 0 && o.int8_verify_src == KTQ_KOPT_DEFAULT);   /* the "*" row: no rule, off */
     o = ktq_kernel_opts_from(sv, "qwen4_ktq");
     assert(o.int8_verify == 1 && o.int8_verify_src == KTQ_KOPT_DEFAULT);   /* qwen4_ktq: on, whatever the rates */
@@ -1942,8 +1993,14 @@ static void test_kernel_opts_rules() {
     assert(sv.bpw() > cap);
     o = ktq_kernel_opts_from(sv, "qwen35_ktq");
     assert(o.int8_verify == 0 && o.int8_verify_src == KTQ_KOPT_AUTO);      /* past the cap: off */
+    o = ktq_kernel_opts_from(sv, "ricursive_ktq");
+    assert(o.int8_verify == 0 && o.int8_verify_src == KTQ_KOPT_AUTO);      /* past the cap: off */
+    o = ktq_kernel_opts_from(sv, "gemma4_ktq");
+    assert(o.int8_verify == 0 && o.int8_verify_src == KTQ_KOPT_AUTO);      /* gemma4_ktq past cap: off */
     assert(ktq_kernel_opts_from(sv, "qwen4_ktq").int8_verify == 1);
     assert(ktq_kernel_opts_from(KtqKoptSurvey{}, "qwen4_ktq").int8_verify == 1);
+    assert(ktq_kernel_opts_from(sv, "bailing_ktq").int8_verify == 1);
+    assert(ktq_kernel_opts_from(KtqKoptSurvey{}, "bailing_ktq").int8_verify == 1);
     /* the scope: the helpers read the scoped options, and the "*" row's outside it */
     KtqKernelOpts on;
     on.int8_verify = 1;
@@ -1961,6 +2018,334 @@ static void test_kernel_opts_rules() {
     std::printf("kernel options rules: ok\n");
 }
 
+static void test_moe_ktqi_protected_bf16() {
+    std::printf("[TEST] Checking MoeQKTQ protected BF16 outlier experts (TP1, TP2 width-sharded, EP, ungated, refusals)...\n");
+    using namespace rad::arch;
+    using namespace rad::ktq;
+
+    auto make_plain_bf16 = []() {
+        RadEncoding e{};
+        rad_enc_copy_str(e.scheme, "plain");
+        e.n_planes = 1;
+        rad_enc_copy_str(e.plane[0].role, "data");
+        e.plane[0].dtype = RAD_BF16;
+        return e;
+    };
+    const RadEncoding enc_bf16 = make_plain_bf16();
+
+    auto make_wire = [](RadBuilder* b, const Geom& g, const MoeQKTQ::Config& c) {
+        MoeQKTQ::Wire w{};
+        w.x = decl_b(b, "x", RAD_BF16, { g.max_tok, g.n_embd }, RAD_BUF_PERSIST);
+        w.h.x = decl_b(b, "hx", RAD_BF16, { g.max_tok, g.n_embd }, RAD_BUF_PERSIST);
+        w.logits = decl_b(b, "logits", RAD_BF16, { g.max_tok, c.n_expert_all });
+        w.ids = decl_b(b, "ids", RAD_I32, { g.max_tok, c.top_k });
+        w.ew = decl_b(b, "ew", RAD_BF16, { g.max_tok, c.top_k });
+        w.eoff = decl_b(b, "eoff", RAD_I32, { c.n_expert + 1 });
+        w.ecnt = decl_b(b, "ecnt", RAD_I32, { c.n_expert });
+        w.sorted = decl_b(b, "sorted", RAD_I32, { c.rows * c.top_k });
+        w.egu = decl_b(b, "egu", RAD_BF16, { c.rows * c.top_k, (c.ungated ? 1 : 2) * c.n_ff_exp });
+        w.eff.x = decl_b(b, "eff", RAD_BF16, { c.rows * c.top_k, c.n_ff_exp });
+        w.edn = decl_b(b, "edn", RAD_BF16, { c.rows * c.top_k, g.n_embd });
+        return w;
+    };
+
+    auto find_param_str = [](const RecOp& op, const char* key) -> const char* {
+        for (const RecParam& p : op.p) {
+            if (p.key == key && p.kind == RAD_P_STR) return p.sval.c_str();
+        }
+        return nullptr;
+    };
+    auto find_param_i64 = [](const RecOp& op, const char* key, int64_t def = -1) -> int64_t {
+        for (const RecParam& p : op.p) {
+            if (p.key == key && p.kind == RAD_P_INT) return (int64_t)p.ival;
+        }
+        return def;
+    };
+
+    /* 1. TP1 with expert 0 and expert 5 protected BF16 (6 KTQ + 2 BF16) */
+    {
+        RadEncoding enc_gu{}, enc_dn{};
+        assert(ktqi_encoding_make(96, KTQI_CB_MAD, 1, 512, 256, &enc_gu) == RAD_OK);
+        assert(ktqi_encoding_make(96, KTQI_CB_MAD, 0, 256, 256, &enc_dn) == RAD_OK);
+        RadBuilder b{};
+        b.encs.push_back({ "blk.0.ffn_gate_up_exps.0.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_down_exps.0.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_gate_up_exps.5.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_down_exps.5.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_gate_up_exps.", enc_gu });
+        b.encs.push_back({ "blk.0.ffn_down_exps.", enc_dn });
+
+        Names nm;
+        Geom g{};
+        g.n_embd = 256; g.n_ff_all = 256; g.max_tok = 8; g.world = 1;
+        g.dtype = "bf16"; g.act_dtype = RAD_BF16; g.w_bf16 = true; g.eps = 1e-6;
+        MoeQKTQ::Src src{};
+        src.cfg.n_expert = 8; src.cfg.n_expert_all = 8; src.cfg.top_k = 2;
+        src.cfg.n_ff_exp = 256; src.cfg.rows = 8;
+        src.norm = "blk.0.ffn_norm.weight";
+        src.router = "blk.0.ffn_gate_inp.weight";
+        src.experts = "blk.0.experts";
+
+        assert(MoeQKTQ::probe(&b, nm, 0, src, &src.cfg) == RAD_OK);
+        assert(src.cfg.expert_ktqi == 1 && src.cfg.probed_count == 2);
+
+        MoeQKTQ::Wire w = make_wire(&b, g, src.cfg);
+        const rad_op op_seed = rw(&b, RAD_OP(&b, "fill",
+                                             RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_embd),
+                                                        RAD_STR("dtype", "bf16"), RAD_F64("value", 0.0)),
+                                             RAD_NOWEIGHTS),
+                                  {}, { w.x });
+        MoeQKTQ moe{};
+        assert(moe.declare(&b, nm, g, 0, w, src, false, false) == RAD_OK);
+        assert(moe.prot.size() == 2 && moe.prot[0] == 0 && moe.prot[1] == 5);
+        assert(moe.n_reg == 6);
+        assert(moe.prot_list && std::strcmp(moe.prot_list, "0,5") == 0);
+        assert(moe.ktq_bank.gu[0].size() == 6 && moe.ktq_bank.dn[0].size() == 6);
+        assert(moe.w_pgu.size() == 2 && moe.w_pdn.size() == 2);
+        assert(moe.op_pgu != 0 && moe.op_pdn != 0);
+
+        for (size_t j = 0; j < 2; ++j) {
+            const RecWeight& pgu = b.weights[moe.w_pgu[j] - 1];
+            const RecWeight& pdn = b.weights[moe.w_pdn[j] - 1];
+            assert(pgu.d.dtype == RAD_BF16 && pgu.d.shard == RAD_SHARD_NONE && pgu.d.n_row_parts == 0);
+            assert(pdn.d.dtype == RAD_BF16 && pdn.d.shard == RAD_SHARD_NONE);
+        }
+        const RecOp* op_sc = b.op_of(moe.op_scatter);
+        assert(op_sc && find_param_str(*op_sc, "protect") &&
+               std::strcmp(find_param_str(*op_sc, "protect"), "0,5") == 0);
+        const RecOp* op_gu = b.op_of(moe.op_gu);
+        const RecOp* op_dn = b.op_of(moe.op_dn);
+        const RecOp* op_pgu = b.op_of(moe.op_pgu);
+        const RecOp* op_pdn = b.op_of(moe.op_pdn);
+        assert(op_gu && find_param_i64(*op_gu, "n_expert") == 6);
+        assert(op_dn && find_param_i64(*op_dn, "n_expert") == 6);
+        assert(op_pgu && op_pgu->op == "moe_gemm" &&
+               find_param_i64(*op_pgu, "n_expert") == 2);
+        assert(op_pdn && op_pdn->op == "moe_gemm" &&
+               find_param_i64(*op_pdn, "n_expert") == 2);
+
+        auto k = rad_fake::kit(b, { 4 }, {});
+        RadCtx c{};
+        c.b = &b; c.batch = &k->b; c.rank = 0; c.world = 1;
+        RAD_ISSUE_N(&c, op_seed, 4, brows(w.x, 4));
+        moe.step(&c, &k->b);
+        const int i_ktq_dn = find_issue_idx(b, c, KTQI_OP_MOE_DN);
+        const int i_prot = find_issue_idx(b, c, "moe_gemm");
+        assert(i_ktq_dn >= 0 && i_prot > i_ktq_dn);
+        assert(rad_fake::report_lint(rad_fake::lint_step(b, { &c })) == 0);
+    }
+
+    /* 2. TP2 width-sharded (512 -> 256/rank) with 2 protected BF16 experts */
+    {
+        RadEncoding enc_gu{}, enc_dn{};
+        assert(ktqi_encoding_make(96, KTQI_CB_MAD, 1, 1024, 256, &enc_gu) == RAD_OK);
+        assert(ktqi_encoding_make(96, KTQI_CB_MAD, 0, 256, 512, &enc_dn) == RAD_OK);
+        RadBuilder b{};
+        b.encs.push_back({ "blk.0.ffn_gate_up_exps.2.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_down_exps.2.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_gate_up_exps.7.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_down_exps.7.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_gate_up_exps.", enc_gu });
+        b.encs.push_back({ "blk.0.ffn_down_exps.", enc_dn });
+
+        Names nm;
+        Geom g{};
+        g.n_embd = 256; g.n_ff_all = 512; g.max_tok = 8; g.world = 2;
+        g.dtype = "bf16"; g.act_dtype = RAD_BF16; g.w_bf16 = true; g.eps = 1e-6;
+        MoeQKTQ::Src src{};
+        src.cfg.n_expert = 8; src.cfg.n_expert_all = 8; src.cfg.top_k = 2;
+        src.cfg.n_ff_exp = 256; src.cfg.rows = 8;
+        src.norm = "blk.0.ffn_norm.weight";
+        src.router = "blk.0.ffn_gate_inp.weight";
+        src.experts = "blk.0.experts";
+
+        assert(MoeQKTQ::probe(&b, nm, 0, src, &src.cfg) == RAD_OK);
+        MoeQKTQ::Wire w = make_wire(&b, g, src.cfg);
+        const rad_op op_seed = rw(&b, RAD_OP(&b, "fill",
+                                             RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_embd),
+                                                        RAD_STR("dtype", "bf16"), RAD_F64("value", 0.0)),
+                                             RAD_NOWEIGHTS),
+                                  {}, { w.x });
+        MoeQKTQ moe{};
+        assert(moe.declare(&b, nm, g, 0, w, src, false, false) == RAD_OK);
+        assert(moe.prot.size() == 2 && moe.n_reg == 6);
+        for (size_t j = 0; j < 2; ++j) {
+            const RecWeight& pgu = b.weights[moe.w_pgu[j] - 1];
+            const RecWeight& pdn = b.weights[moe.w_pdn[j] - 1];
+            assert(pgu.d.shard == RAD_SHARD_ROW && pgu.d.n_row_parts == 2 &&
+                   pgu.d.row_parts[0] == 256 && pgu.d.row_parts[1] == 256);
+            assert(pdn.d.shard == RAD_SHARD_COL && pdn.d.shape[0] == 256 && pdn.d.shape[1] == 256);
+        }
+        auto k = rad_fake::kit(b, { 4 }, {});
+        RadCtx c{};
+        c.b = &b; c.batch = &k->b; c.rank = 0; c.world = 2;
+        RAD_ISSUE_N(&c, op_seed, 4, brows(w.x, 4));
+        moe.step(&c, &k->b);
+        assert(rad_fake::report_lint(rad_fake::lint_step(b, { &c })) == 0);
+    }
+
+    /* 3. TP2 expert-parallel (EP, expert_base=8) with 2 local protected BF16 experts (global 9, 12) */
+    {
+        RadEncoding enc_gu{}, enc_dn{};
+        assert(ktqi_encoding_make(96, KTQI_CB_MAD, 1, 512, 256, &enc_gu) == RAD_OK);
+        assert(ktqi_encoding_make(96, KTQI_CB_MAD, 0, 256, 256, &enc_dn) == RAD_OK);
+        RadBuilder b{};
+        b.encs.push_back({ "blk.0.ffn_gate_up_exps.9.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_down_exps.9.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_gate_up_exps.12.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_down_exps.12.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_gate_up_exps.", enc_gu });
+        b.encs.push_back({ "blk.0.ffn_down_exps.", enc_dn });
+
+        Names nm;
+        Geom g{};
+        g.n_embd = 256; g.n_ff_all = 256; g.max_tok = 8; g.world = 2; g.rank = 1;
+        g.dtype = "bf16"; g.act_dtype = RAD_BF16; g.w_bf16 = true; g.eps = 1e-6;
+        MoeQKTQ::Src src{};
+        src.cfg.n_expert = 8; src.cfg.n_expert_all = 16; src.cfg.expert_base = 8;
+        src.cfg.probed_expert = 8; src.cfg.top_k = 2; src.cfg.n_ff_exp = 256; src.cfg.rows = 8;
+        src.norm = "blk.0.ffn_norm.weight";
+        src.router = "blk.0.ffn_gate_inp.weight";
+        src.experts = "blk.0.experts";
+
+        assert(MoeQKTQ::probe(&b, nm, 0, src, &src.cfg) == RAD_OK);
+        MoeQKTQ::Wire w = make_wire(&b, g, src.cfg);
+        MoeQKTQ moe{};
+        assert(moe.declare(&b, nm, g, 0, w, src, false, false) == RAD_OK);
+        assert(moe.prot.size() == 2 && moe.prot[0] == 1 && moe.prot[1] == 4);
+        assert(moe.prot_list && std::strcmp(moe.prot_list, "1,4") == 0);
+        assert(b.weights[moe.w_pgu[0] - 1].name == "blk.0.ffn_gate_up_exps.9.weight");
+        assert(b.weights[moe.w_pgu[1] - 1].name == "blk.0.ffn_gate_up_exps.12.weight");
+        assert(b.weights[moe.w_pgu[0] - 1].d.shard == RAD_SHARD_NONE &&
+               b.weights[moe.w_pgu[0] - 1].d.n_row_parts == 0);
+        assert(b.weights[moe.w_pdn[0] - 1].d.shard == RAD_SHARD_NONE);
+    }
+
+    /* 4. Ungated (relu2) TP2 width-sharded with 2 protected BF16 experts */
+    {
+        RadEncoding enc_up{}, enc_dn{};
+        assert(ktqi_encoding_make(64, KTQI_CB_MAD, 0, 512, 256, &enc_up) == RAD_OK);
+        assert(ktqi_encoding_make(64, KTQI_CB_MAD, 0, 256, 512, &enc_dn) == RAD_OK);
+        RadBuilder b{};
+        b.encs.push_back({ "blk.0.ffn_up_exps.1.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_down_exps.1.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_up_exps.3.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_down_exps.3.weight", enc_bf16 });
+        b.encs.push_back({ "blk.0.ffn_up_exps.", enc_up });
+        b.encs.push_back({ "blk.0.ffn_down_exps.", enc_dn });
+
+        Names nm;
+        Geom g{};
+        g.n_embd = 256; g.n_ff_all = 512; g.max_tok = 8; g.world = 2;
+        g.dtype = "bf16"; g.act_dtype = RAD_BF16; g.w_bf16 = true; g.eps = 1e-6;
+        MoeQKTQ::Src src{};
+        src.cfg.n_expert = 6; src.cfg.n_expert_all = 6; src.cfg.top_k = 2;
+        src.cfg.n_ff_exp = 256; src.cfg.rows = 8; src.cfg.ungated = 1;
+        src.norm = "blk.0.ffn_norm.weight";
+        src.router = "blk.0.ffn_gate_inp.weight";
+        src.experts = "blk.0.experts";
+
+        assert(MoeQKTQ::probe(&b, nm, 0, src, &src.cfg) == RAD_OK);
+        MoeQKTQ::Wire w = make_wire(&b, g, src.cfg);
+        const rad_op op_seed = rw(&b, RAD_OP(&b, "fill",
+                                             RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_embd),
+                                                        RAD_STR("dtype", "bf16"), RAD_F64("value", 0.0)),
+                                             RAD_NOWEIGHTS),
+                                  {}, { w.x });
+        MoeQKTQ moe{};
+        assert(moe.declare(&b, nm, g, 0, w, src, false, false) == RAD_OK);
+        assert(moe.prot.size() == 2 && moe.n_reg == 4);
+        assert(b.weights[moe.w_pgu[0] - 1].d.shard == RAD_SHARD_ROW &&
+               b.weights[moe.w_pgu[0] - 1].d.n_row_parts == 0);
+        auto k = rad_fake::kit(b, { 4 }, {});
+        RadCtx c{};
+        c.b = &b; c.batch = &k->b; c.rank = 0; c.world = 2;
+        RAD_ISSUE_N(&c, op_seed, 4, brows(w.x, 4));
+        moe.step(&c, &k->b);
+        assert(rad_fake::report_lint(rad_fake::lint_step(b, { &c })) == 0);
+    }
+
+    /* 5. Refusals: odd count, partial BF16 projection, > 8 protected, all BF16 */
+    {
+        RadEncoding enc_gu{}, enc_dn{};
+        assert(ktqi_encoding_make(96, KTQI_CB_MAD, 1, 512, 256, &enc_gu) == RAD_OK);
+        assert(ktqi_encoding_make(96, KTQI_CB_MAD, 0, 256, 256, &enc_dn) == RAD_OK);
+        Geom g{};
+        g.n_embd = 256; g.n_ff_all = 256; g.max_tok = 8; g.world = 1;
+        g.dtype = "bf16"; g.act_dtype = RAD_BF16; g.w_bf16 = true; g.eps = 1e-6;
+
+        /* 5a. Odd protected count (1 BF16 -> 7 KTQ) */
+        {
+            RadBuilder b{};
+            b.encs.push_back({ "blk.0.ffn_gate_up_exps.2.weight", enc_bf16 });
+            b.encs.push_back({ "blk.0.ffn_down_exps.2.weight", enc_bf16 });
+            b.encs.push_back({ "blk.0.ffn_gate_up_exps.", enc_gu });
+            b.encs.push_back({ "blk.0.ffn_down_exps.", enc_dn });
+            Names nm;
+            MoeQKTQ::Src src{};
+            src.cfg.n_expert = 8; src.cfg.n_expert_all = 8; src.cfg.top_k = 2;
+            src.cfg.n_ff_exp = 256; src.cfg.rows = 8;
+            src.norm = "blk.0.ffn_norm.weight"; src.router = "blk.0.ffn_gate_inp.weight"; src.experts = "blk.0.experts";
+            assert(MoeQKTQ::probe(&b, nm, 0, src, &src.cfg) == RAD_OK);
+            MoeQKTQ::Wire w = make_wire(&b, g, src.cfg);
+            MoeQKTQ moe{};
+            assert(moe.declare(&b, nm, g, 0, w, src, false, false) == RAD_E_INVAL);
+        }
+        /* 5b. Partial BF16 (only gate_up is BF16, down is KTQ) */
+        {
+            RadBuilder b{};
+            b.encs.push_back({ "blk.0.ffn_gate_up_exps.2.weight", enc_bf16 });
+            b.encs.push_back({ "blk.0.ffn_gate_up_exps.", enc_gu });
+            b.encs.push_back({ "blk.0.ffn_down_exps.", enc_dn });
+            Names nm;
+            MoeQKTQ::Src src{};
+            src.cfg.n_expert = 8; src.cfg.n_expert_all = 8; src.cfg.top_k = 2;
+            src.cfg.n_ff_exp = 256; src.cfg.rows = 8;
+            src.norm = "blk.0.ffn_norm.weight"; src.router = "blk.0.ffn_gate_inp.weight"; src.experts = "blk.0.experts";
+            assert(MoeQKTQ::probe(&b, nm, 0, src, &src.cfg) == RAD_OK);
+            MoeQKTQ::Wire w = make_wire(&b, g, src.cfg);
+            MoeQKTQ moe{};
+            assert(moe.declare(&b, nm, g, 0, w, src, false, false) == RAD_E_DTYPE);
+        }
+        /* 5c. More than kMoeQKTQMaxProtected (10 BF16 of 16) */
+        {
+            RadBuilder b{};
+            for (int e = 2; e < 12; ++e) {
+                b.encs.push_back({ "blk.0.ffn_gate_up_exps." + std::to_string(e) + ".weight", enc_bf16 });
+                b.encs.push_back({ "blk.0.ffn_down_exps." + std::to_string(e) + ".weight", enc_bf16 });
+            }
+            b.encs.push_back({ "blk.0.ffn_gate_up_exps.", enc_gu });
+            b.encs.push_back({ "blk.0.ffn_down_exps.", enc_dn });
+            Names nm;
+            MoeQKTQ::Src src{};
+            src.cfg.n_expert = 16; src.cfg.n_expert_all = 16; src.cfg.top_k = 2;
+            src.cfg.n_ff_exp = 256; src.cfg.rows = 8;
+            src.norm = "blk.0.ffn_norm.weight"; src.router = "blk.0.ffn_gate_inp.weight"; src.experts = "blk.0.experts";
+            assert(MoeQKTQ::probe(&b, nm, 0, src, &src.cfg) == RAD_OK);
+            MoeQKTQ::Wire w = make_wire(&b, g, src.cfg);
+            MoeQKTQ moe{};
+            assert(moe.declare(&b, nm, g, 0, w, src, false, false) == RAD_E_INVAL);
+        }
+        /* 5d. All experts BF16 on a KTQ-probed layer -> refused */
+        {
+            RadBuilder b{};
+            b.encs.push_back({ "blk.0.ffn_gate_up_exps.", enc_bf16 });
+            b.encs.push_back({ "blk.0.ffn_down_exps.", enc_bf16 });
+            Names nm;
+            MoeQKTQ::Src src{};
+            src.cfg.n_expert = 8; src.cfg.n_expert_all = 8; src.cfg.top_k = 2;
+            src.cfg.n_ff_exp = 256; src.cfg.rows = 8;
+            src.cfg.expert_ktqi = 1;
+            src.norm = "blk.0.ffn_norm.weight"; src.router = "blk.0.ffn_gate_inp.weight"; src.experts = "blk.0.experts";
+            MoeQKTQ::Wire w = make_wire(&b, g, src.cfg);
+            MoeQKTQ moe{};
+            assert(moe.declare(&b, nm, g, 0, w, src, false, false) == RAD_E_DTYPE);
+        }
+    }
+
+    std::printf("  -> OK\n");
+}
+
 int main() {
     test_kernel_opts_rules();
     test_decl_ktq_weight_span_col();
@@ -1972,6 +2357,7 @@ int main() {
     test_moe_gather_q8();
     test_m1_hardening_contracts();
     test_ktq_dual_read_compat();
+    test_moe_ktqi_protected_bf16();
     std::printf("PASS\n");
     return 0;
 }

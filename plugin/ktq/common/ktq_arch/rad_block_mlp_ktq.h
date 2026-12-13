@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance arch/common (v2.9.0), modified for KTQ.
 /* rad_block_mlp_ktq.h -- SwiGLU feed-forward block, one stacked KTQ gate_up GEMM.
  *
  * Derived from Radiance's arch/common/rad_block_mlp.h: the checkpoint's gate and up
@@ -50,6 +53,9 @@ struct MlpKTQ {
     rad_op op_arn = 0;
     /* this step's rows take op_arn: the rows the AQ site does not take, on the exact wire */
     bool arn_at(int64_t T) const { return op_arn && ar_wire_is_exact(g, T) && !aq_in.takes(T); }
+    /* Optional row bounds on folding all_reduce into the next block's op_arn (0 = unbounded). */
+    int64_t ar_out_min_rows = 0;
+    int64_t ar_out_max_rows = 0;
     /* Optional pre-AR weight prefetch (decl_prefetch, rad_arch.h) issued immediately before op_ar. */
     rad_op     op_pf = 0;
     rad_weight pf_w  = 0;
@@ -170,7 +176,10 @@ inline void MlpKTQ::step_rows(RadCtx* c, int64_t T, bool pend, bool defer,
             prefetch_beside(c, beside->op_pf, beside->w, beside->pf_h);
         else if (!beside && op_pf && pf_w)
             prefetch_beside(c, op_pf, pf_w, T);
-        if (!skip_ar) RAD_ISSUE_N(c, op_ar, T * g.n_embd, brows(w.h, T), RAD_NONE);
+        const bool fold_ar = skip_ar &&
+                             (ar_out_min_rows <= 0 || T >= ar_out_min_rows) &&
+                             (ar_out_max_rows <= 0 || T <= ar_out_max_rows);
+        if (!fold_ar) RAD_ISSUE_N(c, op_ar, T * g.n_embd, brows(w.h, T), RAD_NONE);
     }
     if (!defer) RAD_ISSUE_N(c, op_add, T, brows(w.x, T), brows(w.h, T), brows(w.x, T));
 }

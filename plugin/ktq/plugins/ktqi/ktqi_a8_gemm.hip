@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ.
 // ktqi_a8_gemm.hip -- the A8 path's GEMM (ktqi_a8.h): radiance's i8a8 prefill tile with KTQ's store
 // (ktqi_8a8.hip.h) over one column chunk's int8 plane. Its own translation unit: the tile's helpers must not meet the
 // helpers of ktqr4d_common.hip.h of the same names.
@@ -12,7 +15,13 @@
 // radiance's prefill kernel's register budget (r4d_gemm_i8a8.hip: R4D_WAVES(6) on the prefill tile)
 __global__ __launch_bounds__(ktqi_8a8::kPWaves * ktqi_8a8::kWave) __attribute__((amdgpu_waves_per_eu(6, 6)))
 void ktqi_a8_gemm_kernel(ktqi_8a8::Tile p) {
-  ktqi_8a8::ktq_8a8_body(p);
+  ktqi_8a8::ktq_8a8_body<2>(p);
+}
+
+// 64x128 (4-wave) tile for narrow N at small/medium M where 128x128 under-fills the 64 CUs.
+__global__ __launch_bounds__(ktqi_8a8::kPWW * ktqi_8a8::kWave) __attribute__((amdgpu_waves_per_eu(6, 6)))
+void ktqi_a8_gemm_64_kernel(ktqi_8a8::Tile p) {
+  ktqi_8a8::ktq_8a8_body<1>(p);
 }
 
 extern "C" int ktqi_a8_gemm(const KtqiA8Args* a, void* stream) {
@@ -43,9 +52,16 @@ extern "C" int ktqi_a8_gemm(const KtqiA8Args* a, void* stream) {
   p.a_ms = a->a_ld ? (uint64_t)a->a_ms : (uint64_t)a->M * a->K;
   p.sa_ld = a->a_ld ? (uint64_t)a->sa_ld : (uint64_t)(a->K / 128);
   p.sa_ms = a->a_ld ? (uint64_t)a->sa_ms : (uint64_t)a->M * (a->K / 128);
-  const dim3 grid((unsigned)((a->M + kPBM - 1) / kPBM), (unsigned)(a->nc / kPBN));
-  if (grid.y > 65535u) return RAD_E_SHAPE;
+  const unsigned gm128 = (unsigned)((a->M + kPBM - 1) / kPBM);
+  const unsigned gn = (unsigned)(a->nc / kPBN);
+  if (gn > 65535u) return RAD_E_SHAPE;
   void* args[] = {&p};
+  if (gm128 * gn < 64u) {
+    const dim3 grid64((unsigned)((a->M + 63) / 64), gn);
+    return hipLaunchKernel((const void*)ktqi_a8_gemm_64_kernel, grid64, dim3(kPWW * kWave), args, 0,
+                           (hipStream_t)stream) == hipSuccess ? RAD_OK : RAD_E_DEVICE;
+  }
+  const dim3 grid(gm128, gn);
   return hipLaunchKernel((const void*)ktqi_a8_gemm_kernel, grid, dim3(kPWaves * kWave), args, 0, (hipStream_t)stream) ==
                  hipSuccess ? RAD_OK : RAD_E_DEVICE;
 }

@@ -98,10 +98,10 @@ export async function exerciseModelPath(run, wait, click) {
   await click('[data-filter="all"]');
   await wait(() => run("!!document.querySelector('[data-profile=old-test]')"), "fixture profiles");
   await wait(() => run("!document.querySelector('#scan-cancel').hidden"), "scan in progress");
-  assert.equal(await run("document.querySelector('[data-profile=new-test]').textContent.includes('Detected')"), true);
+  assert.equal(await run("document.querySelector('[data-profile=new-test]').textContent.includes('On this PC')"), true);
   await click("#scan-cancel");
   await wait(() => run("document.querySelector('#scan-progress').textContent.includes('Scan cancelled')"), "scan cancelled");
-  assert.equal(await run("document.querySelector('[data-profile=new-test]').textContent.includes('Detected')"), true);
+  assert.equal(await run("document.querySelector('[data-profile=new-test]').textContent.includes('On this PC')"), true);
   await click("[data-profile=old-test]");
 
   const enterOldPath = () => run(`(() => {

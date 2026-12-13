@@ -119,8 +119,13 @@ async function saveSetting(action, fields, reload = true) {
 function renderProvider(data) {
   const definition = data.providers.find((entry) => entry.providerId === gooseProvider.value);
   $("goose-provider-description").textContent = definition?.description || "";
-  $("goose-default-model").value = gooseProvider.value === data.defaults.provider ? data.defaults.model :
+  // Brilliance (local) chats use the model loaded in Local Models, so it has no default model to choose.
+  const local = gooseProvider.value === data.local_provider;
+  $("goose-model-label").hidden = local;
+  $("goose-default-model").required = !local;
+  $("goose-default-model").value = local ? "" : gooseProvider.value === data.defaults.provider ? data.defaults.model :
     definition?.defaultModel || "";
+  if (local) $("goose-provider-description").textContent = "Chats use the model loaded in Local Models.";
   const models = $("goose-model-options");
   models.replaceChildren();
   for (const item of definition?.models || []) models.append(new Option(item.name || item.id, item.id));
@@ -402,7 +407,7 @@ function controls() {
     chat?.busy ? "Goose is working…" :
     starting ? "Starting Goose…" :
     chat?.operating ? "Applying chat changes…" :
-    chat?.engine_unavailable ? "The Radiance model stopped. Choose a loaded model to continue this chat." :
+    chat?.engine_unavailable ? "The model stopped. Choose a loaded model to continue this chat." :
     chat?.model_blocked ? "Apply a model before sending another message." :
     chat?.stop_reason === "cancelled" ? (chat.context_reset ? "Reply cancelled. The next turn starts with fresh context." :
       "Reply cancelled.") :
@@ -775,8 +780,9 @@ function statusMessage(path) {
   return path ? `The next chat will use ${path}` : "The next chat will use a desktop session folder.";
 }
 
+// The current conversation is saved in History, so New chat asks only when an unsent draft would be cleared.
 async function confirmNewChat() {
-  if (!state.chat?.messages.length && !state.chat?.older_messages) return true;
+  if (!prompt.value.trim() && !attachments.length && !composerFeature?.refs.length) return true;
   if (newChatDialog.open) return false;
   newChatDialog.returnValue = "";
   newChatDialog.showModal();

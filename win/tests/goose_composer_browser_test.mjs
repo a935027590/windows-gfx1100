@@ -267,7 +267,7 @@ try {
     "New chat dismissal and restored focus");
   await openNewChat();
   assert(await cancelFocused());
-  assert.match(await evalPage($("#new-chat-title") + ".textContent"), /Brilliance Desktop/);
+  assert.match(await evalPage($("#new-chat-title") + ".textContent"), /^Start a new chat\?$/);
   assert.match(await evalPage($("#new-chat-description") + ".textContent"), /History/);
   await press("Tab");
   assert.equal(await evalPage("document.activeElement.value"), "start");

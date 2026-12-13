@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+ * Derived from StillDeadcode/radiance (mad/iqr) and Hero422/rad-exl3-mix, modified for KTQ. */
 // ktqi_8a8.hip.h -- the i8a8 prefill tile for ktqi's A8 path (ktqi_a8.h): a radiance tile copied here (Apache-2.0,
 // the repository's LICENSE), because a plugin links only the ABI headers. The tile's measurements and layout notes are in
 // the radiance source and are not repeated. What is the same, line for line: the block (128 weight rows x 128 activation rows, eight waves as 4
@@ -101,6 +104,7 @@ __device__ __forceinline__ void stage8_store(uint8_t* __restrict__ lds, uint32_t
 
 __device__ __forceinline__ uint32_t bf16_hi_rne(float f) {
     const uint32_t u = __float_as_uint(f);
+    if ((u & 0x7fffffffu) > 0x7f800000u) return u | 0x00400000u;
     return u + 0x7fffu + ((u >> 16) & 1u);
 }
 __device__ __forceinline__ uint32_t bf16x2_rne(float lo, float hi) {
@@ -190,19 +194,22 @@ __device__ __forceinline__ void raster(uint32_t& bm, uint32_t& bn) {
 }
 
 // The tile: gemm_8a8_prefill_body<I8 = true, RB = 32> with the weight scale 1 and KTQ's store (above), at the block
-// (bm, bn) (ktq_8a8_body: raster's).
+// (bm, bn) (ktq_8a8_body: raster's). PWA=2 (default): 128x128 8-wave; PWA=1: 64x128 4-wave for narrow N.
+template <uint32_t PWA = kPWA>
 __device__ __forceinline__ void ktq_8a8_body_at(const Tile& p, uint32_t bm, uint32_t bn) {
+    constexpr uint32_t kPBM_ = PWA * kPTA * 16u;
+    constexpr uint32_t kPWaves_ = kPWW * PWA;
     constexpr uint32_t P = lds_pitch<kPFK>();
-    static_assert(kPBM * 2u == kPWaves * kWave, "two threads stage an activation row");
-    __shared__ __attribute__((aligned(16))) uint8_t s_a[2][kPBM * P];
-    __shared__ float s_as[2][kPBM];
-    static_assert(kPWaves * kPTW * kWave * 8u * 4u <= sizeof(s_a), "the epilogue's exchange in the staging LDS");
+    static_assert(kPBM_ * 2u == kPWaves_ * kWave, "two threads stage an activation row");
+    __shared__ __attribute__((aligned(16))) uint8_t s_a[2][kPBM_ * P];
+    __shared__ float s_as[2][kPBM_];
+    static_assert(kPWaves_ * kPTW * kWave * 8u * 4u <= sizeof(s_a), "the epilogue's exchange in the staging LDS");
 
     const uint32_t tid = threadIdx.x, lane = tid % kWave;
     const uint32_t wave = __builtin_amdgcn_readfirstlane(tid / kWave);
     const uint32_t ww = wave % kPWW, wa = wave / kPWW;
     const uint32_t M = p.M, K = p.K;
-    const uint32_t m0 = bm * kPBM, n0 = bn * kPBN, nabs = p.c0 + n0;
+    const uint32_t m0 = bm * kPBM_, n0 = bn * kPBN, nabs = p.c0 + n0;
     const uint32_t ksuper = K / kSuperK, nkb = K / kBlock;
     // the stacked gate_up's seam: a block's 128 rows lie on one side (N % 256), and read that side's activation
     const uint32_t mat = (p.mats == 2u && nabs >= p.N / 2u) ? 1u : 0u;
@@ -212,7 +219,7 @@ __device__ __forceinline__ void ktq_8a8_body_at(const Tile& p, uint32_t bm, uint
 
     const uint32_t sr = tid / 2u, sc = (tid % 2u) * 32u;
     const uint8_t* const asrc = A + (size_t)min(m0 + sr, M - 1u) * a_ld + sc;
-    const float* const ssrc = Sa + (size_t)min(m0 + tid % kPBM, M - 1u) * sa_ld;
+    const float* const ssrc = Sa + (size_t)min(m0 + tid % kPBM_, M - 1u) * sa_ld;
     const uint32_t wt0 = n0 / 16u + ww * kPTW;
     const uint8_t* const wsrc = p.W + (size_t)wt0 * ksuper * kTileBytes + lane * kLaneBytes;
     const uint32_t arow = wa * kPTA * 16u;
@@ -233,12 +240,12 @@ __device__ __forceinline__ void ktq_8a8_body_at(const Tile& p, uint32_t bm, uint
     Stage8 w0[kPTW], w1[kPTW];
 #pragma unroll
     for (uint32_t i = 0; i < kPTW; ++i) w0[i] = stage8_load(wsrc + (size_t)i * ksuper * kTileBytes, true);
-    s_as[0][tid % kPBM] = ssrc[0];
+    s_as[0][tid % kPBM_] = ssrc[0];
     float scn = ssrc[min(1u, nkb - 1u)];
 
     auto tile = [&](uint32_t kb, uint32_t half, Stage8 (&cur)[kPTW], Stage8 (&nxt)[kPTW]) {
         stage8_store<kPFK>(s_a[half], sr, sc, pa);
-        if (half == 1u) s_as[(kb + 1u) % 2u][tid % kPBM] = scn;
+        if (half == 1u) s_as[(kb + 1u) % 2u][tid % kPBM_] = scn;
         lds_barrier();
         const uint32_t c1 = min(kb * kBlock + (half + 1u) * kPFK, K - kPFK);
         pa = stage8_load(asrc + c1, true);
@@ -350,10 +357,11 @@ __device__ __forceinline__ void ktq_8a8_body_at(const Tile& p, uint32_t bm, uint
     }
 }
 
+template <uint32_t PWA = kPWA>
 __device__ __forceinline__ void ktq_8a8_body(const Tile& p) {
     uint32_t bm, bn;
     raster(bm, bn);
-    ktq_8a8_body_at(p, bm, bn);
+    ktq_8a8_body_at<PWA>(p, bm, bn);
 }
 
 }  // namespace ktqi_8a8

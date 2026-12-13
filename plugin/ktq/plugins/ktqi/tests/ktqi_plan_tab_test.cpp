@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
 /* ktqi_plan_tab_test.cpp -- ktqi_plan_tab.h (the compile-time lane plans RateFrac reads) against ktqi_plan() (the
  * run-time plan, itself checked against the oracle by ktqi_plan_test.c): every fractional / sub-1 rate (m even 2..126,
  * m % 16 != 0), every lane, both runs, every field the kernels read (woff, shift, off, xr), and zero rows at integer
@@ -42,7 +44,50 @@ int main() {
             jbad += (de1 != de0 ? r1w0 : r1w1) != de0;
         }
     }
-    printf("ktqi plan table: %ld lane-positions over 56 rates vs ktqi_plan(), %ld differences; JOIN (KA 1..3): %ld lanes, %ld bad\n"
-           "PLAN TAB %s\n", n, bad, jn, jbad, bad || jbad ? "FAIL" : "PASS");
-    return bad != 0 || jbad != 0;
+    /* NW=2 reach for m < 86 (covers K5.125/5.25 at m=82,84), MODE=2 off[1..2] <= 16, and JOIN3 (m=86..126). */
+    long j3bad = 0, j3n = 0, m2bad = 0, nw2bad = 0, k5bad = 0;
+    for (int m = 2; m <= 84; m += 2) {
+        if (m % 16 == 0) continue;
+        for (int lane = 0; lane < 32; ++lane) {
+            const uint32_t* e = kTab.e[m / 2][lane];
+            for (int r = 0; r < 2; ++r)
+                for (int i = 0; i < 4; ++i)
+                    nw2bad += ((e[2 * r + 1] >> (8 * i)) & 0xFFu) > 16u;
+        }
+    }
+    for (int m = 86; m <= 126; m += 2) {
+        if (m % 16 == 0) continue;
+        const int words = m / 2;
+        for (int lane = 0; lane < 32; ++lane, ++j3n) {
+            const uint32_t* e = kTab.e[m / 2][lane];
+            const int de0 = (int)((e[0] >> 16) & 0xFF), de1 = (int)((e[2] >> 16) & 0xFF);
+            const int r1w0 = (int)(e[2] & 0xFF), r1w1 = (int)((e[2] >> 8) & 0xFF);
+            const int diff = de1 - de0;
+            j3bad += !(diff == 1 || diff == 2) || de0 < 0 || de1 >= words;
+            j3bad += (diff == 1 ? r1w1 : r1w0) != de0;
+            for (int r = 0; r < 2; ++r) {
+                const uint32_t o = e[2 * r + 1];
+                m2bad += ((o >> 8) & 0xFFu) > 16u;
+                m2bad += ((o >> 16) & 0xFFu) > 16u;
+            }
+        }
+    }
+    /* Integer K4/K5 3-load word sharing invariant (Plan<BITS>: woff[0][1] == woff[1][0] for all 32 lanes). */
+    for (int bits = 4; bits <= 5; ++bits) {
+        const int words = 8 * bits;
+        for (int lane = 0; lane < 32; ++lane) {
+            const int nn = lane & 15, h = lane >> 4;
+            const int base = 32 * (nn & 7) + 4 * (nn >> 3) + 16 * h;
+            const int de0 = ((base + 4) * bits - 1) >> 5;
+            const int de1 = ((base + 12) * bits - 1) >> 5;
+            const int r1w0 = (de1 - 1) + (((de1 - 1) >> 31) & words);
+            k5bad += (de0 != r1w0);
+        }
+    }
+    const long tot_bad = bad + jbad + j3bad + m2bad + nw2bad + k5bad;
+    printf("ktqi plan table: %ld lane-positions over 56 rates vs ktqi_plan(), %ld diff; "
+           "JOIN %ld/%ld bad; JOIN3 %ld/%ld bad; MODE2-ubfe %ld bad; NW2(<86) %ld bad; K4/K5-share %ld bad\n"
+           "PLAN TAB %s\n",
+           n, bad, jn, jbad, j3n, j3bad, m2bad, nw2bad, k5bad, tot_bad ? "FAIL" : "PASS");
+    return tot_bad != 0;
 }

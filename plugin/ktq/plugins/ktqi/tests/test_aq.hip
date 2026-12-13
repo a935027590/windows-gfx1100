@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
 // test_aq.hip -- AQ (ktqi_abi.h version 3) on the card: ktqi_actq's planes against the host reference quantiser
 // (ktqi_ref_actq: the A8 path's own a8g128 arithmetic) byte for byte, and the dense op's A8 output with aq (its planes
 // at aq_plane of aq_planes) against its output quantising itself, byte for byte. Usage: test_aq KTQI.so
@@ -17,6 +19,7 @@
 #include "ktqi_abi.h"
 #include "ktqi_pin.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -52,8 +55,10 @@ static __device__ __forceinline__ uint16_t ref_f2bf(float f) {
     u += 0x7FFFu + ((u >> 16) & 1u);
     return (uint16_t)(u >> 16);
 }
+static RadParam f64p(const char* k, double v) { RadParam p{}; p.key = k; p.kind = RAD_P_F64; p.dval = v; return p; }
+
 __global__ static void ref_pre_v6_kernel(int mode, const uint16_t* x, const uint16_t* x2, uint16_t* y,
-                                         int T, int K) {
+                                         int T, int K, float limit) {
     const int idx = (int)blockIdx.x * (int)blockDim.x + (int)threadIdx.x;
     if (idx >= T * K) return;
     const int row = idx / K, col = idx % K;
@@ -62,6 +67,12 @@ __global__ static void ref_pre_v6_kernel(int mode, const uint16_t* x, const uint
         const float uf = ref_bf2f(x[(size_t)row * (2 * K) + K + col]);
         const float av = 0.5f * gf * (1.0f + tanhf(0.7978845608028654f * (gf + 0.044715f * gf * gf * gf)));
         y[idx] = ref_f2bf(av * uf);
+    } else if (mode == 2) {   // swiglu_clamped: x [T, 2K] -> y [T, K]
+        const float gf = ref_bf2f(x[(size_t)row * (2 * K) + col]);
+        const float uf = ref_bf2f(x[(size_t)row * (2 * K) + K + col]);
+        const float gc = fminf(gf, limit);
+        const float uc = fminf(fmaxf(uf, -limit), limit);
+        y[idx] = ref_f2bf((gc / (1.0f + expf(-gc))) * uc);
     } else {           // sigmoid_mul: x [T, K], x2 [T, K] -> y [T, K]
         const float gf = ref_bf2f(x[idx]);
         const float uf = ref_bf2f(x2[idx]);
@@ -70,24 +81,35 @@ __global__ static void ref_pre_v6_kernel(int mode, const uint16_t* x, const uint
     }
 }
 
-// Standalone GPU parity for ABI v6 pre-ops (gelu_mul, sigmoid_mul) across i8 and xb forms, no libr4d.so needed.
+__global__ static void ref_scale_bf16_kernel(uint16_t* x, const uint16_t* scl, int n) {
+    const int idx = (int)blockIdx.x * (int)blockDim.x + (int)threadIdx.x;
+    if (idx < n) x[idx] = ref_f2bf(ref_bf2f(x[idx]) * ref_bf2f(scl[0]));
+}
+
+// Standalone GPU parity for pre-ops (gelu_mul, sigmoid_mul, swiglu_clamped) across i8 and xb forms, no libr4d.so needed.
 static int test_pre_v6() {
-    struct Case { const char* pre; int mode; int K, planes; bool hout; };
+    struct Case { const char* pre; int mode; int K, planes; bool hout; double limit; };
     const Case cases[] = {
-        { "gelu_mul",    0, 2560, 1, false },
-        { "gelu_mul",    0, 2560, 2, true  },
-        { "sigmoid_mul", 1, 2560, 1, false },
-        { "sigmoid_mul", 1, 2560, 5, true  },
+        { "gelu_mul",       0, 2560, 1, false,  0.0 },
+        { "gelu_mul",       0, 2560, 2, true,   0.0 },
+        { "sigmoid_mul",    1, 2560, 1, false,  0.0 },
+        { "sigmoid_mul",    1, 2560, 5, true,   0.0 },
+        { "swiglu_clamped", 2, 2560, 1, false, 20.0 },
+        { "swiglu_clamped", 2, 2560, 2, true,   1.5 },
     };
     int n = 0;
     for (const Case& c : cases)
         for (int T : { 1, 3, 8, 129, 255, 512 })
             for (int form : { KTQI_AQ_FORM_I8, KTQI_AQ_FORM_XB }) {
                 if (T > 8 && form == KTQI_AQ_FORM_XB) continue;
-                const int K = c.K, np = c.planes, xw = c.mode == 0 ? 2 * K : K;
+                const int K = c.K, np = c.planes, xw = (c.mode == 0 || c.mode == 2) ? 2 * K : K;
                 const int64_t rb = form == KTQI_AQ_FORM_XB ? ktqi_aq_xb_row_bytes(K, np) : ktqi_aq_row_bytes(K, np);
                 std::vector<uint16_t> xh((size_t)T * xw), x2h((size_t)T * K);
-                for (auto& q : xh) q = f2bf(((int)(rnd() & 0xFFFF) - 32768) / 16384.0f);
+                for (auto& q : xh) {
+                    float f = ((int)(rnd() & 0xFFFF) - 32768) / 16384.0f;
+                    if (c.mode == 2 && (rnd() & 15) == 0) f *= 16.0f;   // exercise both positive and negative clamps
+                    q = f2bf(f);
+                }
                 for (auto& q : x2h) q = f2bf(((int)(rnd() & 0xFFFF) - 32768) / 16384.0f);
                 std::vector<std::vector<uint16_t>> sv(np, std::vector<uint16_t>(K));
                 for (auto& v : sv) for (auto& q : v) q = f2h((rnd() & 1 ? -1.f : 1.f) * (0.5f + (rnd() & 1023) / 1024.f));
@@ -103,10 +125,13 @@ static int test_pre_v6() {
                 HIPCHECK(hipMemset(dq1, 0, (size_t)T * rb));
                 HIPCHECK(hipMemset(dh, 0xA5, (size_t)T * K * 2));
                 hipLaunchKernelGGL(ref_pre_v6_kernel, dim3((unsigned)((T * K + 255) / 256)), dim3(256), 0, nullptr,
-                                   c.mode, (const uint16_t*)dx, (const uint16_t*)dx2, (uint16_t*)dy, T, K);
+                                   c.mode, (const uint16_t*)dx, (const uint16_t*)dx2, (uint16_t*)dy, T, K,
+                                   (float)c.limit);
                 auto actq = [&](const char* pre, void* x, int w, void* out, bool hout) {
-                    RadParam p[5] = { RAD_INT("M", 512), RAD_INT("K", K), RAD_INT("planes", np),
-                                      RAD_STR("pre", pre), RAD_STR("form", form == KTQI_AQ_FORM_XB ? "xb" : "int8") };
+                    RadParam p[6] = { RAD_INT("M", 512), RAD_INT("K", K), RAD_INT("planes", np),
+                                      RAD_STR("pre", pre), RAD_STR("form", form == KTQI_AQ_FORM_XB ? "xb" : "int8"),
+                                      f64p("limit", c.limit) };
+                    const int np_p = !std::strcmp(pre, "swiglu_clamped") ? 6 : 5;
                     RadTensor t[KTQI_AQ_N_OPD]{};
                     t[KTQI_AQ_X] = tensor(x, RAD_BF16, T, w);
                     for (int i = 0; i < np; ++i) t[KTQI_AQ_S0 + i] = tensor(ds[i], RAD_F16, 1, K);
@@ -114,7 +139,7 @@ static int test_pre_v6() {
                     t[KTQI_AQ_X2] = tensor(!std::strcmp(pre, "sigmoid_mul") ? dx2 : nullptr, RAD_BF16, T, K);
                     t[KTQI_AQ_H] = tensor(hout ? dh : nullptr, RAD_BF16, T, K);
                     RadArgs a{};
-                    a.p = p; a.n_p = 5; a.t = t; a.n_t = KTQI_AQ_N_OPD; a.world_size = 1;
+                    a.p = p; a.n_p = np_p; a.t = t; a.n_t = KTQI_AQ_N_OPD; a.world_size = 1;
                     return RQ->launch(&a, nullptr);
                 };
                 const int r0 = actq("none", dy, K, dq0, false), r1 = actq(c.pre, dx, xw, dq1, c.hout);
@@ -142,7 +167,6 @@ static int test_pre_v6() {
 }
 
 // ---- the producer stages against libr4d's unfused rows
-static RadParam f64p(const char* k, double v) { RadParam p{}; p.key = k; p.kind = RAD_P_F64; p.dval = v; return p; }
 
 static int test_pre(const char* r4d) {
     if (!r4d) { std::printf("pre stages: SKIP (no libr4d.so given)\n"); return 0; }
@@ -357,6 +381,148 @@ static int test_res(const char* r4d) {
     return n;
 }
 
+// ---- version 9 sandwich norm: rmsnorm(res; w_post) -> add(x) -> [scale] -> rmsnorm(w) -> ktqi_actq
+// Byte-identical to libr4d's unfused rmsnorm + add + [scale] + rmsnorm + ktqi_actq(pre=none).
+static int test_sandwich(const char* libr4d) {
+    if (!libr4d || !*libr4d) { std::printf("sandwich: SKIP (no libr4d.so given)\n"); return 0; }
+    void* h = dlopen(libr4d, RTLD_NOW | RTLD_LOCAL);
+    if (!h) { std::fprintf(stderr, "test_aq: dlopen %s: %s\n", libr4d, dlerror()); ++FAILS; return 1; }
+    auto cnt = (int (*)())dlsym(h, "rad_kernel_count");
+    auto at = (const RadKernelInfo* (*)(int))dlsym(h, "rad_kernel_at");
+    const RadKernelInfo *rn = nullptr, *ad = nullptr;
+    for (int i = 0; cnt && i < cnt(); ++i) {
+        if (!std::strcmp(at(i)->name, "rmsnorm_bf16")) rn = at(i);
+        if (!std::strcmp(at(i)->name, "add_bf16")) ad = at(i);
+    }
+    if (!rn || !ad) { std::fprintf(stderr, "test_aq: missing rmsnorm_bf16/add_bf16 in %s\n", libr4d); ++FAILS; return 1; }
+
+    struct Case { int K, T, planes, form, use_scl, hmode; };
+    const Case cases[] = {
+        { 5376,   1, 2, KTQI_AQ_FORM_XB, 0, 0 },
+        { 5376,   1, 3, KTQI_AQ_FORM_XB, 1, 0 },
+        { 5376,   4, 2, KTQI_AQ_FORM_XB, 1, 1 },
+        { 5376,  17, 2, KTQI_AQ_FORM_I8, 0, 0 },
+        { 5376,  17, 3, KTQI_AQ_FORM_I8, 1, 2 },
+        { 5376, 129, 2, KTQI_AQ_FORM_I8, 0, 0 },
+        { 5376, 256, 3, KTQI_AQ_FORM_I8, 1, 0 },
+    };
+    auto randf = []() -> float { return ((int)(rnd() & 0xFFFF) - 32768) / 16384.0f; };
+    int n = 0;
+    for (const Case& c : cases)
+        for (bool split : { false, true }) {
+            if (split && c.T > 128) continue;
+            const int K = c.K, T = c.T, np = c.planes, form = c.form;
+            const int64_t rb = form == KTQI_AQ_FORM_XB ? ktqi_aq_xb_row_bytes(K, np) : ktqi_aq_row_bytes(K, np);
+            std::vector<uint16_t> hx((size_t)T * K), hr((size_t)T * K), hg((size_t)K), hwp((size_t)K), hscl(1);
+            for (auto& v : hx) v = f2bf(randf());
+            for (auto& v : hr) v = f2bf(randf());
+            for (auto& v : hg) v = f2bf(1.f + 0.25f * randf());
+            for (auto& v : hwp) v = f2bf(1.f + 0.25f * randf());
+            hscl[0] = f2bf(0.375f);
+            void *x0 = dput(hx.data(), hx.size() * 2), *r0 = dput(hr.data(), hr.size() * 2);
+            void *x1 = dput(hx.data(), hx.size() * 2), *r1 = dput(hr.data(), hr.size() * 2);
+            void *dg = dput(hg.data(), hg.size() * 2), *dwp = dput(hwp.data(), hwp.size() * 2);
+            void *dscl = dput(hscl.data(), hscl.size() * 2);
+            std::vector<void*> ds((size_t)np);
+            for (int i = 0; i < np; ++i) {
+                std::vector<uint16_t> s((size_t)K);
+                for (auto& v : s) v = f2h((rnd() & 1 ? -1.f : 1.f) * (0.5f + (rnd() & 1023) / 1024.f));
+                ds[i] = dput(s.data(), s.size() * 2);
+            }
+            void *dy = nullptr, *dh = nullptr, *dq0 = nullptr, *dq1 = nullptr;
+            HIPCHECK(hipMalloc(&dy, (size_t)T * K * 2));
+            HIPCHECK(hipMalloc(&dh, (size_t)T * K * 2));
+            HIPCHECK(hipMalloc(&dq0, (size_t)T * rb));
+            HIPCHECK(hipMalloc(&dq1, (size_t)T * rb));
+            HIPCHECK(hipMemset(dq0, 0, (size_t)T * rb));
+            HIPCHECK(hipMemset(dq1, 0, (size_t)T * rb));
+            HIPCHECK(hipMemset(dh, 0xA5, (size_t)T * K * 2));
+
+            /* Reference chain: rmsnorm(r0; w_post) -> add(x0, r0) -> [scale(x0)] -> rmsnorm(x0; g) -> actq(none). */
+            int rc = RAD_OK;
+            {
+                RadParam p[5] = { RAD_INT("M", T), RAD_INT("n", K), f64p("eps", 1e-6), RAD_STR("dtype", "bf16"),
+                                  f64p("wadd", 0.0) };
+                RadTensor t[3] = { tensor(r0, RAD_BF16, T, K), tensor(dwp, RAD_BF16, 1, K), tensor(r0, RAD_BF16, T, K) };
+                t[1].rank = 1; t[1].shape[0] = K; t[1].stride[0] = 1;
+                RadArgs a{}; a.world_size = 1; a.p = p; a.n_p = 5; a.t = t; a.n_t = 3;
+                rc = rn->launch(&a, nullptr);
+            }
+            if (rc == RAD_OK) {
+                RadParam p[3] = { RAD_INT("M", T), RAD_INT("n", K), RAD_STR("dtype", "bf16") };
+                RadTensor t[3] = { tensor(x0, RAD_BF16, T, K), tensor(r0, RAD_BF16, T, K), tensor(x0, RAD_BF16, T, K) };
+                RadArgs a{}; a.world_size = 1; a.p = p; a.n_p = 3; a.t = t; a.n_t = 3;
+                rc = ad->launch(&a, nullptr);
+            }
+            if (rc == RAD_OK && c.use_scl) {
+                hipLaunchKernelGGL(ref_scale_bf16_kernel, dim3((unsigned)((T * K + 255) / 256)), dim3(256), 0, nullptr,
+                                   (uint16_t*)x0, (const uint16_t*)dscl, T * K);
+            }
+            if (rc == RAD_OK) {
+                RadParam p[5] = { RAD_INT("M", T), RAD_INT("n", K), f64p("eps", 1e-6), RAD_STR("dtype", "bf16"),
+                                  f64p("wadd", 0.0) };
+                RadTensor t[3] = { tensor(x0, RAD_BF16, T, K), tensor(dg, RAD_BF16, 1, K), tensor(dy, RAD_BF16, T, K) };
+                t[1].rank = 1; t[1].shape[0] = K; t[1].stride[0] = 1;
+                RadArgs a{}; a.world_size = 1; a.p = p; a.n_p = 5; a.t = t; a.n_t = 3;
+                rc = rn->launch(&a, nullptr);
+            }
+            int e0 = RAD_OK, e1 = RAD_OK;
+            {
+                RadParam p[5] = { RAD_INT("M", form == KTQI_AQ_FORM_XB ? 8 : 2048), RAD_INT("K", K), RAD_INT("planes", np),
+                                  RAD_STR("pre", "none"), RAD_STR("form", form == KTQI_AQ_FORM_XB ? "xb" : "int8") };
+                RadTensor t[KTQI_AQ_N_OPD]{};
+                t[KTQI_AQ_X] = tensor(dy, RAD_BF16, T, K);
+                for (int i = 0; i < np; ++i) t[KTQI_AQ_S0 + i] = tensor(ds[i], RAD_F16, 1, K);
+                t[KTQI_AQ_OUT] = tensor(dq0, RAD_U8, T, rb);
+                RadArgs a{}; a.p = p; a.n_p = 5; a.t = t; a.n_t = KTQI_AQ_N_OPD; a.world_size = 1;
+                e0 = RQ->launch(&a, nullptr);
+            }
+            if (!split) test_pin(KTQI_PIN_AQ_RES_SPLIT_OFF, 1);
+            {
+                RadParam p[10] = { RAD_INT("M", form == KTQI_AQ_FORM_XB ? 8 : 2048), RAD_INT("K", K), RAD_INT("planes", np),
+                                   RAD_STR("pre", "rmsnorm"), f64p("eps", 1e-6), f64p("wadd", 0.0),
+                                   RAD_STR("form", form == KTQI_AQ_FORM_XB ? "xb" : "int8"),
+                                   RAD_INT("res", 1), RAD_INT("post", 1), RAD_INT("scale", c.use_scl) };
+                RadTensor t[KTQI_AQ_N_OPD]{};
+                t[KTQI_AQ_X] = tensor(x1, RAD_BF16, T, K);
+                for (int i = 0; i < np; ++i) t[KTQI_AQ_S0 + i] = tensor(ds[i], RAD_F16, 1, K);
+                t[KTQI_AQ_OUT] = tensor(dq1, RAD_U8, T, rb);
+                t[KTQI_AQ_G] = tensor(dg, RAD_BF16, 1, K);
+                t[KTQI_AQ_H] = tensor(c.hmode == 1 ? dh : c.hmode == 2 ? r1 : nullptr, RAD_BF16, T, K);
+                t[KTQI_AQ_RES] = tensor(r1, RAD_BF16, T, K);
+                t[KTQI_AQ_XO] = tensor(x1, RAD_BF16, T, K);
+                t[KTQI_AQ_WPOST] = tensor(dwp, RAD_BF16, 1, K);
+                if (c.use_scl) t[KTQI_AQ_SCALAR] = tensor(dscl, RAD_BF16, 1, 1);
+                RadArgs a{}; a.p = p; a.n_p = 10; a.t = t; a.n_t = KTQI_AQ_N_OPD; a.world_size = 1;
+                e1 = RQ->launch(&a, nullptr);
+            }
+            test_pin(KTQI_PIN_AQ_RES_SPLIT_OFF, 0);
+            HIPCHECK(hipDeviceSynchronize());
+            std::vector<uint8_t> q0((size_t)T * rb), q1((size_t)T * rb);
+            std::vector<uint16_t> y((size_t)T * K), xa((size_t)T * K), xb((size_t)T * K), hh((size_t)T * K);
+            HIPCHECK(hipMemcpy(q0.data(), dq0, q0.size(), hipMemcpyDeviceToHost));
+            HIPCHECK(hipMemcpy(q1.data(), dq1, q1.size(), hipMemcpyDeviceToHost));
+            HIPCHECK(hipMemcpy(y.data(), dy, y.size() * 2, hipMemcpyDeviceToHost));
+            HIPCHECK(hipMemcpy(xa.data(), x0, xa.size() * 2, hipMemcpyDeviceToHost));
+            HIPCHECK(hipMemcpy(xb.data(), x1, xb.size() * 2, hipMemcpyDeviceToHost));
+            HIPCHECK(hipMemcpy(hh.data(), c.hmode == 2 ? r1 : dh, hh.size() * 2, hipMemcpyDeviceToHost));
+            long dq = 0, dx = 0, dhv = 0;
+            for (size_t i = 0; i < q0.size(); ++i) dq += q0[i] != q1[i];
+            for (size_t i = 0; i < xa.size(); ++i) dx += xa[i] != xb[i];
+            if (c.hmode) for (size_t i = 0; i < y.size(); ++i) dhv += y[i] != hh[i];
+            else for (size_t i = 0; i < hh.size(); ++i) dhv += hh[i] != 0xA5A5;
+            const bool bad = rc != RAD_OK || e0 != RAD_OK || e1 != RAD_OK || dq || dx || dhv;
+            std::printf("sandwich K %d T %4d p %d scl %d h %s %-4s %s: %ld plane, %ld x, %ld h differ%s\n",
+                        K, T, np, c.use_scl, c.hmode == 2 ? "=res" : c.hmode ? "own " : "none",
+                        form == KTQI_AQ_FORM_XB ? "xb" : "int8", split ? "split" : "1 wg ",
+                        dq, dx, dhv, bad ? "  FAIL" : "");
+            FAILS += bad; ++n;
+            for (void* d : { x0, r0, x1, r1, dg, dwp, dscl, dy, dh, dq0, dq1 }) HIPCHECK(hipFree(d));
+            for (void* d : ds) HIPCHECK(hipFree(d));
+        }
+    return n;
+}
+
 // ---- form xb: mad's decode GEMV reading the producer's rows
 static int test_xb() {
     test_pin(KTQI_PIN_MAD_GEMV_T, 8);   // without aq too, the GEMV at every row count (by itself it stops at 1 / 2)
@@ -478,8 +644,70 @@ static int test_xb() {
     return n;
 }
 
+
+// ---- --bench (w295): the decode band's producer sites timed back to back (us a launch over `reps` launches, null stream),
+// beside an empty kernel's launch (the floor): pre rmsnorm + res at K 5120 with 3 / 2 planes (the GDN / attention and
+// MLP norms), silu_mul at K 17408 (down's), form xb at 1 row; the same at 2048 rows (a prefill chunk, int8 planes) with the
+// bytes moved once (x, res and xo, the planes) over the time.
+__global__ static void bench_empty_kernel() {}
+static void bench_sites(int reps) {
+    struct C { const char* name; const char* pre; int K, planes, res, M; };
+    const C cs[] = { { "rms3res", "rmsnorm", 5120, 3, 1, 1 }, { "rms2res", "rmsnorm", 5120, 2, 1, 1 },
+                     { "rms3", "rmsnorm", 5120, 3, 0, 1 }, { "silu1", "silu_mul", 17408, 1, 0, 1 },
+                     { "rms3res", "rmsnorm", 5120, 3, 1, 2048 }, { "rms2res", "rmsnorm", 5120, 2, 1, 2048 },
+                     { "silu1", "silu_mul", 17408, 1, 0, 2048 } };
+    hipEvent_t e0, e1;
+    HIPCHECK(hipEventCreate(&e0)); HIPCHECK(hipEventCreate(&e1));
+    {
+        for (int i = 0; i < 100; ++i) bench_empty_kernel<<<1, 64>>>();
+        HIPCHECK(hipEventRecord(e0, nullptr));
+        for (int i = 0; i < reps; ++i) bench_empty_kernel<<<1, 64>>>();
+        HIPCHECK(hipEventRecord(e1, nullptr)); HIPCHECK(hipEventSynchronize(e1));
+        float ms = 0; HIPCHECK(hipEventElapsedTime(&ms, e0, e1));
+        std::printf("bench empty: %.3f us a launch\n", 1e3 * ms / reps);
+    }
+    for (const C& c : cs) {
+        const int K = c.K, np = c.planes, T = c.M, xw = std::strcmp(c.pre, "silu_mul") ? K : 2 * K;
+        std::vector<uint16_t> xh((size_t)T * xw), rh((size_t)T * K);
+        for (auto& q : xh) q = f2bf(((int)(rnd() & 0xFFFF) - 32768) / 16384.0f);
+        for (auto& q : rh) q = f2bf(((int)(rnd() & 0xFFFF) - 32768) / 1e9f);   // tiny: x stays bounded over the reps
+        std::vector<float> gain(K);
+        for (auto& g : gain) g = ((int)(rnd() & 0xFFFF) - 32768) / 65536.0f;
+        std::vector<uint16_t> sv(K);
+        for (auto& q : sv) q = f2h((rnd() & 1 ? -1.f : 1.f) * (0.5f + (rnd() & 1023) / 1024.f));
+        void *dx = dput(xh.data(), xh.size() * 2), *dr = dput(rh.data(), rh.size() * 2), *dg = dput(gain.data(), (size_t)K * 4);
+        void* ds = dput(sv.data(), (size_t)K * 2);
+        const bool xb = T <= 8;   // the decode band's form xb, else the int8 planes (prefill)
+        const int64_t rb = xb ? ktqi_aq_xb_row_bytes(K, np) : ktqi_aq_row_bytes(K, np);
+        void* dq;
+        HIPCHECK(hipMalloc(&dq, (size_t)T * rb));
+        RadParam p[8] = { RAD_INT("M", xb ? 8 : 2048), RAD_INT("K", K), RAD_INT("planes", np), RAD_STR("pre", c.pre),
+                          f64p("eps", 1e-6), f64p("wadd", 1.0), RAD_STR("form", xb ? "xb" : "int8"), RAD_INT("res", 1) };
+        RadTensor t[KTQI_AQ_N_OPD]{};
+        t[KTQI_AQ_X] = tensor(dx, RAD_BF16, T, xw);
+        for (int i = 0; i < np; ++i) t[KTQI_AQ_S0 + i] = tensor(ds, RAD_F16, 1, K);
+        t[KTQI_AQ_OUT] = tensor(dq, RAD_U8, T, rb);
+        if (!std::strcmp(c.pre, "rmsnorm")) t[KTQI_AQ_G] = tensor(dg, RAD_F32, 1, K);
+        if (c.res) { t[KTQI_AQ_RES] = tensor(dr, RAD_BF16, T, K); t[KTQI_AQ_XO] = tensor(dx, RAD_BF16, T, K); }
+        RadArgs a{};
+        a.p = p; a.n_p = c.res ? 8 : 7; a.t = t; a.n_t = KTQI_AQ_N_OPD; a.world_size = 1;
+        int rc = 0;
+        const int nr = T > 8 ? std::max(reps / 20, 20) : reps;
+        for (int i = 0; i < (T > 8 ? 10 : 100); ++i) rc |= RQ->launch(&a, nullptr);
+        HIPCHECK(hipEventRecord(e0, nullptr));
+        for (int i = 0; i < nr; ++i) rc |= RQ->launch(&a, nullptr);
+        HIPCHECK(hipEventRecord(e1, nullptr)); HIPCHECK(hipEventSynchronize(e1));
+        float ms = 0; HIPCHECK(hipEventElapsedTime(&ms, e0, e1));
+        const double us = 1e3 * ms / nr;
+        const double bytes = (double)T * (2.0 * xw + (c.res ? 4.0 * K : 0.0) + (double)rb);   // x (+ res, xo) read / written once, the planes
+        std::printf("bench %-8s K %5d planes %d res %d M %4d: %.3f us a launch, %.0f GB/s (x%s, planes)%s\n", c.name, K, np, c.res, T, us,
+                    bytes / us * 1e-3, c.res ? " + res + xo" : "", rc ? "  (launch failed)" : "");
+        HIPCHECK(hipFree(dx)); HIPCHECK(hipFree(dr)); HIPCHECK(hipFree(dg)); HIPCHECK(hipFree(ds)); HIPCHECK(hipFree(dq));
+    }
+}
+
 int main(int argc, char** argv) {
-    if (argc < 2) { std::fprintf(stderr, "usage: test_aq KTQI.so [LIBR4D.so]\n"); return 2; }
+    if (argc < 2) { std::fprintf(stderr, "usage: test_aq KTQI.so [LIBR4D.so] | test_aq KTQI.so --bench [REPS]\n"); return 2; }
     void* h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!h) { std::fprintf(stderr, "dlopen: %s\n", dlerror()); return 2; }
     auto inf = (const RadPluginInfo* (*)())dlsym(h, "rad_plugin_info");
@@ -493,6 +721,8 @@ int main(int argc, char** argv) {
     PIN = (void (*)(int, int64_t))dlsym(h, "ktqi_test_pin");
     if (!PIN) { std::fprintf(stderr, "no ktqi_test_pin\n"); return 2; }
     std::printf("ktqi %s -- test_aq\n", inf()->version);
+    for (int i = 2; i < argc; ++i)
+        if (!std::strcmp(argv[i], "--bench")) { bench_sites(i + 1 < argc ? std::atoi(argv[i + 1]) : 2000); return 0; }
     struct Case { const char* name; int N, K; bool stacked; int plane, planes; };
     const Case cases[] = { { "gate_up", 34816, 5120, true, 1, 3 }, { "gdn_qkv", 10240, 5120, false, 0, 2 },
                            { "attn_k", 1024, 5120, false, 2, 3 }, { "down", 5120, 17408, false, 0, 1 },
@@ -606,6 +836,7 @@ int main(int argc, char** argv) {
     n += test_pre_v6();
     n += test_pre(argc > 2 ? argv[2] : nullptr);
     n += test_res(argc > 2 ? argv[2] : nullptr);
+    n += test_sandwich(argc > 2 ? argv[2] : nullptr);
     std::printf("%d checks\n%s (%d failures)\n", n, FAILS ? "TEST_AQ FAIL" : "TEST_AQ PASS", FAILS);
     return FAILS ? 1 : 0;
 }

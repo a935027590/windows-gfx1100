@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
 /* ktqi_slot_test.cpp -- host unit test for KtqiSlotTable keying and rad_plugin_freed recycling. */
 #include "ktqi_slot_table.h"
 #include <atomic>
@@ -114,11 +116,42 @@ void test_concurrent_lookup_and_freed() {
     check(bad.load() == 0, "concurrent lock-free lookups stay consistent across freed() rebuilds");
 }
 
+void test_multi_word_256_slots() {
+    KtqiSlotTable<256, 2048, 1024> tab;
+    std::vector<unsigned> pool(256 * 8, 0u);
+    auto get_base = [&]() -> unsigned* { return pool.data(); };
+    void* s0 = reinterpret_cast<void*>(0x4000);
+    const uintptr_t arena = 0x60000000ull;
+
+    std::set<unsigned*> seen;
+    for (int i = 0; i < 256; ++i) {
+        const void* key = reinterpret_cast<const void*>(arena + (uintptr_t)i * 4096u);
+        unsigned* p = tab.lookup_or_alloc(0, s0, key, 8, get_base);
+        check(p != nullptr, "256-slot table allocates all 256 slots");
+        seen.insert(p);
+    }
+    check(seen.size() == 256, "all 256 slots across 4 bitmap words are distinct");
+    const void* extra = reinterpret_cast<const void*>(arena + 256u * 4096u);
+    check(tab.lookup_or_alloc(0, s0, extra, 8, get_base) == nullptr, "257th slot returns null");
+
+    /* Free middle range [100, 200) across bitmap word boundaries and verify reuse. */
+    tab.freed(reinterpret_cast<const void*>(arena + 100u * 4096u), 100 * 4096);
+    check(tab.lookup_or_alloc(0, s0, reinterpret_cast<const void*>(arena + 250u * 4096u), 8, get_base) != nullptr,
+          "slot in 4th bitmap word survives selective freed");
+    for (int i = 0; i < 100; ++i) {
+        const void* key = reinterpret_cast<const void*>(arena + (uintptr_t)(300 + i) * 4096u);
+        check(tab.lookup_or_alloc(0, s0, key, 8, get_base) != nullptr, "recycled 100 slots reallocate");
+    }
+    check(tab.lookup_or_alloc(0, s0, reinterpret_cast<const void*>(arena + 500u * 4096u), 8, get_base) == nullptr,
+          "table full again after reallocating 100 recycled slots");
+}
+
 }  /* namespace */
 
 int main() {
     test_key_isolation_and_recycling();
     test_concurrent_lookup_and_freed();
+    test_multi_word_256_slots();
     std::fprintf(stderr, "%s: %d failure(s)\n", FAILS ? "FAIL" : "ok", FAILS);
     return FAILS ? 1 : 0;
 }

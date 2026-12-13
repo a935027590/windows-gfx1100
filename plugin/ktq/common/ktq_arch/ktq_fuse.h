@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Deadcode, Hero422, keptn42, and the radiance contributors
+// Derived from StillDeadcode/radiance arch/common (v2.9.0), modified for KTQ.
 /* ktq_fuse.h -- the step's small-op fusions: radiance ops libr4d serves that replace a chain of the blocks' own
  * unfused ops, each declared only where a loaded library resolves it (the chain runs otherwise).
  *
@@ -67,10 +70,10 @@ inline int64_t ktq_rope_rows(const rad::arch::Geom& g) { return g.max_ctx + (g.m
 inline rad_op decl_addnorm_to(RadBuilder* b, const rad::arch::Geom& g, double wadd, rad_weight w_norm, rad_buf x,
                               rad_buf h, rad_buf dst_norm) {
     if (!ktq_fuse_on(KTQ_FUSE_ADDNORM) || !rad_op_declared(b, "add_rmsnorm")) return 0;
-    const rad_op o = RAD_OP(b, "add_rmsnorm",
-                            RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_embd), RAD_F64("eps", g.eps),
-                                       RAD_STR("dtype", g.dtype), RAD_F64("wadd", wadd)),
-                            RAD_WEIGHTS(w_norm));
+    const rad_op o = RAD_OP_OPT(b, "add_rmsnorm",
+                                RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_embd), RAD_F64("eps", g.eps),
+                                           RAD_STR("dtype", g.dtype), RAD_F64("wadd", wadd)),
+                                RAD_WEIGHTS(w_norm));
     if (!o || !rad_op_resolved(b, o)) return 0;
     if (dst_norm == x) return rad::arch::rw(b, o, { x, h }, { x });
     return rad::arch::rw(b, o, { x, h }, { x, dst_norm });
@@ -90,11 +93,11 @@ inline rad_op decl_ar_rmsnorm(RadBuilder* b, const rad::arch::Geom& g, rad_weigh
                               rad_buf res, rad_buf out) {
     if (g.world != 2 || !ktq_fuse_on(KTQ_FUSE_ADDNORM) || !rad_op_declared(b, "ar_rmsnorm"))
         return 0;
-    const rad_op o = RAD_OP(b, "ar_rmsnorm",
-                            RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_embd),
-                                       RAD_F64("eps", g.eps), RAD_INT("world_size", g.world),
-                                       RAD_STR("dtype", g.dtype), RAD_F64("wadd", g.wadd)),
-                            RAD_WEIGHTS(w_norm));
+    const rad_op o = RAD_OP_OPT(b, "ar_rmsnorm",
+                                RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_embd),
+                                           RAD_F64("eps", g.eps), RAD_INT("world_size", g.world),
+                                           RAD_STR("dtype", g.dtype), RAD_F64("wadd", g.wadd)),
+                                RAD_WEIGHTS(w_norm));
     if (!o || !rad_op_resolved(b, o)) return 0;
     if (res) {
         if (out == msg || out == res) return rad::arch::rw(b, o, { msg, res }, { msg, res });

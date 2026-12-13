@@ -312,6 +312,7 @@ int Engine::ppc_fold_facts(std::vector<VramFacts>* facts) {
     for (size_t i = 1; i < all.size(); ++i) {
         const VramFacts& o = all[i];
         f.capacity = std::min(f.capacity, o.capacity);
+        if (o.free < f.free) f.others_hidden = o.others_hidden;   /* the card that binds (issue #22) */
         f.free = std::min(f.free, o.free);
         f.arena = std::max(f.arena, o.arena);
         f.staging = std::max(f.staging, o.staging);

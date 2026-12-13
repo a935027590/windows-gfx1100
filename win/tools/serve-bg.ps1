@@ -12,6 +12,8 @@
   -Ppc (or server.process-per-card: true in the profile) starts a process-per-card job: the process
   id printed is its supervisor's, rank 0 logs to -Log and rank r to <Log without .log>.rank<r>.log,
   and stop-server.ps1 with that id stops the whole job.
+  Paths: the command runs under cmd /v:on (below), so a '!' or a '%name%' in the -Bin, -Config or -Log
+  path is expanded by cmd and the server does not start. Keep those paths free of '!' and '%'.
 .EXAMPLE
   powershell -File tools\serve-bg.ps1 -Bin bin -Config profiles\qwen27-preview.yaml -Log logs\serve.log -Devices 2
 #>

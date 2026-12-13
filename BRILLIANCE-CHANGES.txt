@@ -4,10 +4,10 @@ Brilliance is a fork of Radiance (https://codeberg.org/StillDeadcode/radiance), 
 Apache License 2.0 (LICENSE; NOTICE credits Radiance's authors). This tree is upstream's
 commit acd90986892f8c6da16342989a24fc4850191d2a plus the Windows port.
 As section 4(b) of the licence asks, this file states which of upstream's files Brilliance
-has changed: the 622 listed under "Modified" carry changes made for Brilliance. Files under
+has changed: the 623 listed under "Modified" carry changes made for Brilliance. Files under
 "Added" are Brilliance's own. Every other file is upstream's, unchanged.
 
-Modified (622)
+Modified (623)
 
   .gitignore
   CMakeLists.txt
@@ -30,6 +30,7 @@ Modified (622)
   arch/common/rad_block_vit.h
   arch/common/rad_glm_tp.h
   arch/common/rad_linear.h
+  arch/deepseek41/deepseek41.cpp
   arch/deepseek41/ds41_vision.h
   arch/ernie55/ernie55.cpp
   arch/ernie55/rad_block_ernie_dsa.h
@@ -632,7 +633,7 @@ Modified (622)
   vendor/UPSTREAM
   vendor/llama/src/unicode.cpp
 
-Added (855)
+Added (867)
 
   .gitattributes
   .github/ISSUE_TEMPLATE/bug_report.yml
@@ -759,6 +760,7 @@ Added (855)
   plugin/ktq/CMakeLists.txt
   plugin/ktq/LICENSE
   plugin/ktq/LICENSES/MIT-exllamav3.txt
+  plugin/ktq/LICENSES/MIT-ggml.txt
   plugin/ktq/NOTICE
   plugin/ktq/UPSTREAM.md
   plugin/ktq/common/ktq_arch/ktq_dense_op.h
@@ -768,6 +770,7 @@ Added (855)
   plugin/ktq/common/ktq_arch/rad_block_dflash2_ktq.h
   plugin/ktq/common/ktq_arch/rad_block_mlp_ktq.h
   plugin/ktq/common/ktq_arch/rad_block_moe_q_ktq.h
+  plugin/ktq/common/ktq_arch/rad_pipe_relay.h
   plugin/ktq/common/ktqimport/common/ktq_decode.c
   plugin/ktq/common/ktqimport/common/ktq_decode.h
   plugin/ktq/common/ktqimport/common/ktqi_decode.c
@@ -780,6 +783,7 @@ Added (855)
   plugin/ktq/common/tests/arch_fakes.h
   plugin/ktq/common/tests/ktq_arch_m1_test.cpp
   plugin/ktq/common/tests/oot_claim_stubs.cpp
+  plugin/ktq/common/tests/pipe_relay_test.cpp
   plugin/ktq/common/tests/rad_test.h
   plugin/ktq/plugins/bailing_ktq/CMakeLists.txt
   plugin/ktq/plugins/bailing_ktq/README.md
@@ -837,13 +841,14 @@ Added (855)
   plugin/ktq/plugins/ktqi/tests/embed_ktqi_gpu_test.hip
   plugin/ktq/plugins/ktqi/tests/embed_ktqi_test.cpp
   plugin/ktq/plugins/ktqi/tests/ktqi_gpu_test.hip
+  plugin/ktq/plugins/ktqi/tests/ktqi_moe_cohort_arch_test.cpp
   plugin/ktq/plugins/ktqi/tests/ktqi_moe_host_test.cpp
   plugin/ktq/plugins/ktqi/tests/ktqi_moe_schema_test.cpp
   plugin/ktq/plugins/ktqi/tests/ktqi_plan_tab_test.cpp
   plugin/ktq/plugins/ktqi/tests/ktqi_plan_test.c
   plugin/ktq/plugins/ktqi/tests/ktqi_rerank_host_test.c
+  plugin/ktq/plugins/ktqi/tests/ktqi_schema_probe.c
   plugin/ktq/plugins/ktqi/tests/ktqi_slot_test.cpp
-  plugin/ktq/plugins/ktqi/tests/ktqi_twopass_frag.cpp
   plugin/ktq/plugins/ktqi/tests/ktqi_twopass_host_test.c
   plugin/ktq/plugins/ktqi/tests/ktqi_twopass_ref.c
   plugin/ktq/plugins/ktqi/tests/ktqi_twopass_ref.h
@@ -862,6 +867,8 @@ Added (855)
   plugin/ktq/plugins/qwen4_ktq/rad_block_gdn_hc_ktq.h
   plugin/ktq/plugins/qwen4_ktq/rad_block_mlp_hc_ktq.h
   plugin/ktq/plugins/qwen4_ktq/rad_block_mtp_hc_ktq.h
+  plugin/ktq/plugins/qwen4_ktq/rad_block_ple.h
+  plugin/ktq/plugins/qwen4_ktq/rad_qsa.h
   plugin/ktq/plugins/qwen4_ktq/rad_qsa_ktq.h
   plugin/ktq/plugins/qwen4_ktq/tests/qwen4_ktq_claim_test.cpp
   plugin/ktq/plugins/qwen4_ktq/tests/qwen4_ktq_test.cpp
@@ -1209,6 +1216,7 @@ Added (855)
   win/licenses/pal.LICENSE
   win/licenses/radiance-exl3.NOTICE
   win/licenses/radiance-ktq-exllamav3.LICENSE
+  win/licenses/radiance-ktq-ggml.LICENSE
   win/licenses/radiance-ktq.LICENSE
   win/licenses/radiance-ktq.NOTICE
   win/licenses/rocclr.LICENSE
@@ -1358,6 +1366,7 @@ Added (855)
   win/tests/dashboard_goose_settings_test.py
   win/tests/dashboard_model_scan_test.py
   win/tests/dashboard_package_files_test.py
+  win/tests/dashboard_profile_settings_test.py
   win/tests/dashboard_qol_browser_test.mjs
   win/tests/dashboard_qol_test.py
   win/tests/dashboard_races_browser_test.mjs
@@ -1410,6 +1419,7 @@ Added (855)
   win/tests/rad_export_cmd_test.ps1
   win/tests/radiance_subcommands_test.ps1
   win/tests/rank_report_test.ps1
+  win/tests/rdna4_validate_test.ps1
   win/tests/selftest_ref_path_test.cpp
   win/tests/serve_hip_probe_test.ps1
   win/tests/serve_launcher_test.ps1
@@ -1428,6 +1438,8 @@ Added (855)
   win/tools/accepted-vendor-paths.json
   win/tools/api_check.py
   win/tools/bench_selftest.py
+  win/tools/brl_version.py
+  win/tools/brl_version_test.py
   win/tools/build-identity.ps1
   win/tools/build-log.ps1
   win/tools/capture_proxy.py
@@ -1474,6 +1486,7 @@ Added (855)
   win/tools/scoop_manifest.py
   win/tools/serve-bg.ps1
   win/tools/serve-pipe.ps1
+  win/tools/set-version.py
   win/tools/soak-sample.ps1
   win/tools/soak.ps1
   win/tools/stacks/README.md

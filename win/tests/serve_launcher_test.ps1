@@ -22,6 +22,8 @@
     the model      -Model over the profile's model: (one model, or -ModelName's of several)
     ERNIE's home   a profile whose kernels: names libr4d_ernie55 gets its plugin home first on the
                    search path, and no other profile does; a start without that home stops
+    the plugins    a kernels: name with no library stops a start, named (-WhatIf warns); a
+                   RADIANCE_HOME outside the package is warned about
 #>
 param([Parameter(Mandatory)][string]$Exe)
 $ErrorActionPreference = 'Stop'
@@ -73,6 +75,9 @@ function Serve([string[]]$a, [hashtable]$envSet = @{}, [string]$cwd = '', [switc
   }
 }
 function Has([string]$text, [string]$part) { return $text.Contains($part) }
+# Whitespace ignored: PowerShell wraps a thrown message at the host's width, so where a line breaks
+# depends on the length of the paths in it (the scratch folder's), and a phrase can straddle a wrap.
+function HasW([string]$text, [string]$part) { return ($text -replace '\s', '').Contains(($part -replace '\s', '')) }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("brl-serve-launcher-test-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory $tmp | Out-Null
@@ -169,7 +174,8 @@ try {
   $estub = Join-Path $etree 'bin\radiance.cmd'
   [IO.File]::WriteAllText($estub, "@if defined RADIANCE_HOME (echo home=%RADIANCE_HOME%) else (echo home=unset)`r`n@exit /b 0`r`n")
   $edll = Join-Path $etree 'radiance_home_ernie55\kernels\libr4d_ernie55.dll'
-  foreach ($f in $edll, (Join-Path $etree 'radiance_home\kernels\libavx.dll'), (Join-Path $etree 'radiance_home\kernels\libref.dll')) {
+  foreach ($f in $edll, (Join-Path $etree 'radiance_home\kernels\libavx.dll'), (Join-Path $etree 'radiance_home\kernels\libref.dll'),
+                 (Join-Path $etree 'radiance_home\kernels\libr4d.dll'), (Join-Path $etree 'radiance_home\kernels\spechub.dll')) {
     [IO.File]::WriteAllBytes($f, [byte[]]@(0))   # names only: the stub loads nothing (-Cpu asks for the CPU pair)
   }
   $ehome = (Resolve-Path -LiteralPath (Join-Path $etree 'radiance_home_ernie55')).Path
@@ -189,6 +195,25 @@ try {
   Check ($r.Rc -ne 0 -and (Has $r.Out 'no ERNIE-5.5 plugin home') -and -not (Has $r.Out 'home=')) "a start without the ERNIE home stops before radiance:`n$($r.Out)"
   $r = Serve @($pe, '-Exe', $estub, '-Cpu') @{ RADIANCE_HOME = $null }
   Check ($r.Rc -eq 0 -and -not (Has $r.Out 'no ERNIE-5.5 plugin home')) "-Cpu needs no ERNIE home:`n$($r.Out)"
+
+  # ======================================================================= the kernel plugins named (plugload-2612)
+  # radiance only warns when a kernels: name matches no library, and loads on without it. serve.ps1
+  # stops a start first, naming the plugin; -WhatIf and -Check warn. A search path with a home that is
+  # not there is not judged. A RADIANCE_HOME outside this Brilliance is warned about.
+  $pk = Join-Path $tmp 'ktq named.yaml'
+  [IO.File]::WriteAllText($pk, "server:`n  host: 127.0.0.1`n  port: 18373`n  kernels: libr4d,ktqi`nmodels:`n  a:`n    model: $model`n")
+  $r = Serve @($pk, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -ne 0 -and (HasW $r.Out 'needs the kernel plugin ktqi (ktqi.dll in its kernels: list)') -and (HasW $r.Out 'Extract the whole Brilliance ZIP again') -and
+         -not (Has $r.Out 'home=')) "a kernel plugin that is not there stops the start, named:`n$($r.Out)"
+  $r = Serve @($pk, '-Exe', $estub, '-Bus', '3', '-WhatIf') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -eq 0 -and (HasW $r.Out 'needs the kernel plugin ktqi') -and (HasW $r.Out 'a start would stop here')) "-WhatIf warns about it:`n$($r.Out)"
+  $r = Serve @($pk, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = 'X:\not here' }
+  Check ($r.Rc -eq 0 -and -not (Has $r.Out 'needs the kernel plugin') -and (Has $r.Out 'WARNING: RADIANCE_HOME is set (X:\not here)')) "a home that is not there is not judged, and a foreign RADIANCE_HOME is warned about:`n$($r.Out)"
+  [IO.File]::WriteAllBytes((Join-Path $etree 'radiance_home\kernels\ktqi.dll'), [byte[]]@(0))
+  $r = Serve @($pk, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -eq 0 -and (Has $r.Out 'home=unset') -and -not (Has $r.Out 'needs the kernel plugin')) "every named plugin here: the start goes on:`n$($r.Out)"
+  $r = Serve @($pk, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $shome }
+  Check ($r.Rc -eq 0 -and -not (Has $r.Out 'RADIANCE_HOME is set')) "a RADIANCE_HOME inside this Brilliance is not warned about:`n$($r.Out)"
 
   # ======================================================================= a caller's 2>&1 (5.1)
   # serve.ps1 ... -Check 2>&1 at a 5.1 prompt: radiance writes its lines to stderr, which used to
@@ -384,6 +409,12 @@ try {
     Check ((Has $o 'temporary copy an older serve.ps1 made') -eq $c[1]) "reload-server flags a temporary copy only when it is one:`n$o"
     $fake.WaitForExit(15000) | Out-Null
   }
+
+  # ======================================================================= -Advise's default folder
+  # %LOCALAPPDATA%\Brilliance\advise\<profile>, as the help and REFERENCE.md say (it was
+  # Brilliance\advise<profile>). Read from the source: a real -Advise run plans on the cards.
+  $serveText = [IO.File]::ReadAllText($serve)
+  Check ($serveText.Contains("Join-Path `$env:LOCALAPPDATA ('Brilliance\advise\' + [IO.Path]::GetFileNameWithoutExtension(`$yaml))")) "-Advise's default folder is Brilliance\advise\<profile>"
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }

@@ -34,18 +34,18 @@
       <span><span class="brand-word">Brilliance<span aria-hidden="true">!</span></span> <small>Desktop</small></span>
     </a>
     <nav aria-label="Workspaces">
-      <a class="nav-item" href="#chat" aria-current="page"><span class="nav-icon chat-icon" aria-hidden="true"></span>Sandbox<span id="sandbox-attention" class="attention-dot" hidden></span></a>
-      <a class="nav-item" href="#recipes"><span class="nav-icon recipes-icon" aria-hidden="true"></span>Recipes</a>
-      <a class="nav-item" href="#models"><span class="nav-icon models-icon" aria-hidden="true"></span>Local Models</a>
-      <a class="nav-item" href="#benchmarks"><span class="nav-icon bench-icon" aria-hidden="true"></span>BetterBench</a>
-      <a class="nav-item" href="#updates"><span class="nav-icon update-icon" aria-hidden="true"></span>Updates<span class="attention-dot" id="update-attention" hidden></span></a>
-      <button class="nav-item" id="open-welcome" type="button"><span class="nav-icon welcome-icon" aria-hidden="true"></span>Welcome</button>
-      <button class="nav-item" id="open-help" type="button"><span class="nav-icon help-icon" aria-hidden="true">?</span>Help</button>
-      <button class="nav-item" id="open-settings" type="button"><span class="nav-icon settings-icon" aria-hidden="true"></span>Settings</button>
+      <a class="nav-item" href="#chat" title="Sandbox" aria-current="page"><span class="nav-icon chat-icon" aria-hidden="true"></span>Sandbox<span id="sandbox-attention" class="attention-dot" hidden></span></a>
+      <a class="nav-item" href="#recipes" title="Recipes"><span class="nav-icon recipes-icon" aria-hidden="true"></span>Recipes</a>
+      <a class="nav-item" href="#models" title="Local Models"><span class="nav-icon models-icon" aria-hidden="true"></span>Local Models</a>
+      <a class="nav-item" href="#benchmarks" title="BetterBench"><span class="nav-icon bench-icon" aria-hidden="true"></span>BetterBench</a>
+      <a class="nav-item" href="#updates" title="Updates"><span class="nav-icon update-icon" aria-hidden="true"></span>Updates<span class="attention-dot" id="update-attention" hidden></span></a>
+      <button class="nav-item" id="open-welcome" type="button" title="Welcome"><span class="nav-icon welcome-icon" aria-hidden="true"></span>Welcome</button>
+      <button class="nav-item" id="open-help" type="button" title="Help"><span class="nav-icon help-icon" aria-hidden="true">?</span>Help</button>
+      <button class="nav-item" id="open-settings" type="button" title="Settings"><span class="nav-icon settings-icon" aria-hidden="true"></span>Settings</button>
     </nav>
     <a class="server-status" href="#running-model">
       <span class="status-dot" id="connection-dot" aria-hidden="true"></span>
-      <span><strong>Radiance</strong><span id="connection" role="status">Connecting</span></span>
+      <span><strong>Model</strong><span id="connection" role="status">Connecting</span></span>
     </a>
   </aside>
 
@@ -126,7 +126,7 @@
               <span class="mark" aria-hidden="true">B</span>
               <h2 id="chat-empty-title">Load a model to start chatting</h2>
               <p id="goose-setup" class="hint" hidden>
-                Goose ACP is the local assistant that chats with Radiance and requests tool approval.
+                Goose ACP is the local assistant that chats with your model and asks before using tools.
                 <a href="https://github.com/aaif-goose/goose/releases/tag/v1.62.0" target="_blank" rel="noreferrer">Get Goose ACP</a>,
                 extract <code>goose-acp-x86_64-pc-windows-msvc.zip</code>, then restart with
                 <code>-Goose "C:\path\to\goose-acp.exe"</code>.
@@ -137,6 +137,13 @@
                 <div class="first-run-actions">
                   <button type="button" class="primary" id="first-run-start">Download and start</button>
                   <button type="button" class="secondary" id="first-run-starter" hidden></button>
+                </div>
+              </section>
+              <section id="quick-load" class="first-run" aria-labelledby="quick-load-title" hidden>
+                <h3 id="quick-load-title"></h3>
+                <p id="quick-load-facts" class="hint"></p>
+                <div class="first-run-actions">
+                  <button type="button" class="primary" id="quick-load-start">Load and chat</button>
                 </div>
               </section>
               <a class="primary button-link" href="#models" id="chat-open-models">Go to Local Models</a>
@@ -185,7 +192,7 @@
         </div>
       </header>
       <div class="view-body recipes-body">
-        <label class="recipes-search">Search recipes <input type="search" id="recipes-search" maxlength="128"></label>
+        <label class="recipes-search"><span class="sr-only">Search recipes</span><input type="search" id="recipes-search" maxlength="128" placeholder="Search recipes"></label>
         <p class="hint" id="recipes-status" role="status"></p>
         <ul class="recipes-list" id="recipes-list" aria-label="Saved recipes"></ul>
         <div data-recipes-mount="schedules" hidden></div>
@@ -202,14 +209,14 @@
       </header>
       <section class="running-server" id="running-model" aria-labelledby="running-title" tabindex="-1">
         <div>
-          <h2 id="running-title">Running Radiance server</h2>
+          <h2 id="running-title">Running model</h2>
           <p id="running-identity">Checking server…</p>
           <p class="hint" id="running-placement" hidden></p><span id="held-term" data-glossary="held" hidden></span>
         </div>
         <div class="running-actions">
+          <button class="secondary" type="button" id="open-chat" hidden>Chat with the model</button>
+          <button class="secondary" type="button" id="open-monitor" title="Opens Fleet in your browser" hidden>Server dashboard ↗</button>
           <button class="secondary" type="button" id="stop" hidden>Stop</button>
-          <button class="secondary" type="button" id="open-chat" hidden>Chat in Desktop Sandbox</button>
-          <button class="secondary" type="button" id="open-monitor" hidden>Server dashboard (opens in your browser)</button>
         </div>
         <details id="monitor-access" hidden>
           <summary>Key for the server dashboard</summary>
@@ -237,7 +244,7 @@
             <input id="model-search" type="search" placeholder="Search profiles" autocomplete="off">
             <div class="filter-group" role="group" aria-label="Filter profiles">
               <button type="button" data-filter="recommended" aria-pressed="true">Recommended</button>
-              <button type="button" data-filter="detected" aria-pressed="false">Detected</button>
+              <button type="button" data-filter="detected" aria-pressed="false">On this PC</button>
               <button type="button" data-filter="local" aria-pressed="false">Local files</button>
               <button type="button" data-filter="all" aria-pressed="false">All</button>
             </div>
@@ -254,65 +261,70 @@
         <div class="model-detail">
           <section class="model-selection" aria-labelledby="profile-title">
             <div class="detail-heading">
-              <div><h2 id="profile-title">Select a model profile</h2><p class="hint" id="profile-name"></p>
-                <p class="hint terms">Profile <span data-glossary="profile"></span> Quant names <span data-glossary="quant"></span></p></div>
+              <h2 id="profile-title">Select a model profile</h2>
+              <p class="hint" id="profile-summary"></p>
             </div>
             <p class="hint" id="launch-message" role="status"></p>
             <form id="launch" hidden>
-              <p class="hint file-info" id="model-info" aria-live="polite"></p>
               <div id="discover-choice" hidden>
                 <p><strong>Community container, not tested with Brilliance.</strong> <span id="discover-choice-text"></span></p>
                 <button type="button" class="secondary" id="discover-clear">Use this profile’s own model</button>
               </div>
-              <div class="model-load-actions">
+              <div class="actions load-actions">
+                <button class="primary" id="start" type="submit" disabled>Load model</button>
+                <button class="primary" id="review-download" type="button" hidden>Review download…</button>
+              </div>
+              <p id="load-blocked" class="hint"></p>
+              <div class="load-options" role="group" aria-label="Load options">
                 <details id="device-picker">
-                  <summary id="selected-devices">GPU selection</summary>
+                  <summary id="selected-devices">GPU</summary>
                   <div id="bus-options" class="root-list" aria-label="Detected GPUs"></div>
                   <label for="buses">PCI buses</label>
                   <input id="buses" placeholder="Profile default" spellcheck="false" autocomplete="off">
                   <p id="profile-fit" class="hint"></p>
                   <p class="hint terms">GPU and PCI bus <span data-glossary="gpu"></span></p>
                 </details>
-                <div class="actions">
-                  <button class="primary" id="start" type="submit" disabled>Load model</button>
-                  <button class="primary" id="review-download" type="button" hidden>Review download…</button>
-                </div>
-              </div>
-              <p id="load-blocked" class="hint"></p>
-              <div id="memory-estimate" class="model-section" hidden>
-                <button class="secondary" id="estimate-memory" type="button" aria-describedby="estimate-status" disabled>Estimate GPU memory</button>
-                <p id="estimate-status" class="hint" role="status"></p>
-                <details id="estimate-figures" hidden>
-                  <summary id="estimate-summary">Planned GPU memory</summary>
-                  <dl class="endpoint-details" id="estimate-components"></dl>
-                  <p class="hint">KV capacity is a budget. Model-held memory is reported after loading. <span data-glossary="kv"></span></p>
+                <details id="file-picker">
+                  <summary id="file-summary">Model file</summary>
+                  <p class="hint file-info" id="model-info" aria-live="polite"></p>
+                  <label for="model-path">Use a different file</label>
+                  <div class="input-row"><input id="model-path" placeholder="Paste a local .rad path" spellcheck="false"><button type="button" id="browse" class="secondary">Browse</button></div>
                 </details>
-              </div>
-              <details class="model-section">
-                <summary>Choose a different model file</summary>
-                <label for="model-path">Model file</label>
-                <div class="input-row"><input id="model-path" placeholder="Paste a local .rad path" spellcheck="false"><button type="button" id="browse" class="secondary">Browse</button></div>
-              </details>
-              <details class="load-settings" id="load-settings">
-                <summary>Advanced load settings</summary>
-                <p class="hint terms">Context <span data-glossary="context"></span> Parallel requests <span data-glossary="parallel"></span> Drafting <span data-glossary="drafting"></span></p>
-                <div class="tuning">
-                  <label>Context tokens <input id="context" type="number" min="1" max="1048576" placeholder="Profile default"></label>
-                  <label>Parallel requests <input id="parallel" type="number" min="1" max="256" placeholder="Profile default"></label>
-                  <label>Engine port <input id="engine-port" type="number" min="1" max="65535" placeholder="Launcher default"></label>
-                  <label>Drafting <select id="drafting"><option value="default">Profile default</option><option value="off">Off</option></select></label>
-                </div>
-                <div class="model-section">
-                  <label><input type="checkbox" id="api-mode"> Enable local API</label>
-                  <div id="api-auth-fields" hidden>
-                    <label for="api-auth">API key reference</label>
-                    <input id="api-auth" type="text" maxlength="1024" placeholder="env:VARIABLE or file:PATH"
-                           autocomplete="off" spellcheck="false" aria-describedby="api-auth-help">
-                    <p class="hint" id="api-auth-help">Leave blank to use the key reference in Brilliance settings. Enter the reference only.</p>
+                <details class="load-settings" id="load-settings">
+                  <summary>Advanced</summary>
+                  <p class="hint terms">Context <span data-glossary="context"></span> Parallel requests <span data-glossary="parallel"></span> Drafting <span data-glossary="drafting"></span></p>
+                  <div class="tuning">
+                    <label>Context tokens <input id="context" type="number" min="1" max="1048576" placeholder="Profile default"></label>
+                    <label>Parallel requests <input id="parallel" type="number" min="1" max="256" placeholder="Profile default"></label>
+                    <label>Engine port <input id="engine-port" type="number" min="1" max="65535" placeholder="Launcher default"></label>
+                    <label>Drafting <select id="drafting"><option value="default">Profile default</option><option value="off">Off</option></select></label>
                   </div>
+                  <div class="api-settings">
+                    <label><input type="checkbox" id="api-mode"> Enable local API</label>
+                    <div id="api-auth-fields" hidden>
+                      <label for="api-auth">API key reference</label>
+                      <input id="api-auth" type="text" maxlength="1024" placeholder="env:VARIABLE or file:PATH"
+                             autocomplete="off" spellcheck="false" aria-describedby="api-auth-help">
+                      <p class="hint" id="api-auth-help">Leave blank to use the key reference in Brilliance settings. Enter the reference only.</p>
+                    </div>
+                  </div>
+                </details>
+                <div id="memory-estimate" hidden>
+                  <button class="secondary" id="estimate-memory" type="button" aria-describedby="estimate-status" disabled>Estimate GPU memory</button>
+                  <p id="estimate-status" class="hint" role="status"></p>
+                  <details id="estimate-figures" hidden>
+                    <summary id="estimate-summary">Planned GPU memory</summary>
+                    <dl class="endpoint-details" id="estimate-components"></dl>
+                    <p class="hint">KV capacity is a budget. Model-held memory is reported after loading. <span data-glossary="kv"></span></p>
+                  </details>
                 </div>
+              </div>
+              <details id="profile-details" class="profile-details">
+                <summary>Details</summary>
+                <p class="hint" id="profile-name"></p>
+                <p class="hint terms">Profile <span data-glossary="profile"></span> Quant names <span data-glossary="quant"></span></p>
+                <div id="source-links" class="source-links"></div>
               </details>
-              <div id="source-links" class="source-links"></div>
             </form>
             <section id="client-api" class="model-section" aria-labelledby="client-api-title" hidden>
                 <h3 id="client-api-title">Local OpenAI-compatible API</h3>
@@ -331,9 +343,9 @@
             </section>
           </section>
           <details class="discover" id="discover" hidden>
-            <summary>Discover on Hugging Face <small class="hint">Radiance .rad models</small></summary>
+            <summary>Discover on Hugging Face <small class="hint">.rad models</small></summary>
             <div class="discover-body">
-              <p class="hint">Popular Hugging Face repos that hold a Radiance <code>.rad</code> container. Opening this section asks Hugging Face; nothing downloads until you review it. Fit badges are hints.</p>
+              <p class="hint">Popular Hugging Face repos with a <code>.rad</code> model file. Opening this section asks Hugging Face; nothing downloads until you review it. Fit badges are hints.</p>
               <div class="discover-controls">
                 <div class="filter-group" role="group" aria-label="Discover lists">
                   <button type="button" data-discover-list="downloads" aria-pressed="true">Most downloaded</button>
@@ -356,17 +368,9 @@
         <section aria-labelledby="bench-config-title">
           <h2 id="bench-config-title">Configure a run</h2>
           <form id="bench-config">
-            <label for="bench-profile">Benchmark model</label>
-            <select id="bench-profile" required></select>
-            <label for="bench-model">Benchmark model file</label>
-            <div class="input-row"><input id="bench-model" placeholder="Use the detected model or paste a local .rad path" spellcheck="false">
-              <button id="bench-browse" class="secondary" type="button">Browse</button></div>
-            <p class="hint" id="bench-model-status"></p>
-            <div class="tuning">
+            <div class="bench-main">
+              <label for="bench-profile">Model <select id="bench-profile" required></select></label>
               <label>Preset <select id="bench-preset"><option value="quick">Quick</option><option value="standard">Standard</option></select></label>
-              <label>PCI buses <input id="bench-buses" placeholder="Profile default" spellcheck="false"></label>
-              <label>Context tokens <input id="bench-context" type="number" min="1" max="1048576" placeholder="Profile default"></label>
-              <label>Parallel requests <input id="bench-parallel" type="number" min="1" max="256" placeholder="Profile default"></label>
             </div>
             <fieldset id="bench-phases">
               <legend>Phases</legend>
@@ -374,14 +378,29 @@
               <label><input type="checkbox" value="prefill"> Prefill</label>
               <label><input type="checkbox" value="concurrency"> Concurrency</label>
             </fieldset>
-            <div class="tuning" id="bench-red-settings" hidden>
-              <label>Host RAM estimate (GiB) <input id="bench-ram" type="number" min="1" max="4096" placeholder="Estimate from model size"></label>
-              <label>Estimated minutes <input id="bench-minutes" type="number" min="1" max="1440" value="5"></label>
+            <!-- The model file, cards and limits are optional; the profile's defaults apply when they are empty. -->
+            <div class="load-options" role="group" aria-label="Benchmark options">
+              <details id="bench-options">
+                <summary>Options</summary>
+                <label for="bench-model">Model file</label>
+                <div class="input-row"><input id="bench-model" placeholder="Use the detected model or paste a local .rad path" spellcheck="false">
+                  <button id="bench-browse" class="secondary" type="button">Browse</button></div>
+                <p class="hint file-info" id="bench-model-status"></p>
+                <div class="tuning">
+                  <label>PCI buses <input id="bench-buses" placeholder="Profile default" spellcheck="false"></label>
+                  <label>Context tokens <input id="bench-context" type="number" min="1" max="1048576" placeholder="Profile default"></label>
+                  <label>Parallel requests <input id="bench-parallel" type="number" min="1" max="256" placeholder="Profile default"></label>
+                </div>
+                <div class="tuning" id="bench-red-settings" hidden>
+                  <label>Host RAM estimate (GiB) <input id="bench-ram" type="number" min="1" max="4096" placeholder="Estimate from model size"></label>
+                  <label>Estimated minutes <input id="bench-minutes" type="number" min="1" max="1440" value="5"></label>
+                </div>
+              </details>
             </div>
             <p id="bench-notice" class="hint" role="status"></p>
             <a id="bench-running-model" href="#running-model" hidden>Go to running model</a>
             <p id="bench-error" class="error" role="alert" hidden></p>
-            <div class="actions"><button id="bench-launch" class="primary" type="submit" disabled>Launch benchmark</button></div>
+            <div class="actions"><button id="bench-launch" class="primary" type="submit" disabled>Run benchmark</button></div>
           </form>
         </section>
         <section aria-labelledby="bench-runs-title">
@@ -451,8 +470,8 @@
   </dialog>
 
   <dialog id="new-chat-dialog" aria-labelledby="new-chat-title" aria-describedby="new-chat-description">
-    <div class="panel-head"><h2 id="new-chat-title">Start a new chat in Brilliance Desktop?</h2></div>
-    <p id="new-chat-description">The current conversation stays in History.</p>
+    <div class="panel-head"><h2 id="new-chat-title">Start a new chat?</h2></div>
+    <p id="new-chat-description">Your unsent message will be cleared. The current conversation stays in History.</p>
     <form method="dialog" class="actions">
       <button type="submit" value="cancel" class="secondary" autofocus>Cancel</button>
       <button type="submit" value="start" class="primary">Start new chat</button>

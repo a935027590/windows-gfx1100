@@ -29,11 +29,11 @@ CRON_WEEKDAYS = dict(zip(("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"), rang
 EXTENSION_FIELDS = {"name", "type", "description", "timeout", "available_tools", "bundled"}
 RUN_STATES = {"starting", "completed", "cancelled", "interrupted", "unknown", "skipped", "failed"}
 SKIP_REASONS = {
-    "model_not_loaded": "The approved Radiance model was not loaded.",
-    "engine_changed": "Radiance changed during this run.",
+    "model_not_loaded": "The approved local model was not loaded.",
+    "engine_changed": "The local server changed during this run.",
 }
 MISSING_KEY = "Goose could not find the provider key. Save the key in Goose settings and reopen Brilliance."
-SELECT_PROVIDER = "Choose Local Radiance or an eligible custom provider. Enable keyed providers under Provider access. OAuth sign-in is unavailable for schedules."
+SELECT_PROVIDER = "Choose Brilliance (local) or an eligible custom provider. Enable keyed providers under Provider access. OAuth sign-in is unavailable for schedules."
 
 
 def cron_expression(value):
@@ -276,7 +276,7 @@ class Schedules:
         if manual_status and manual_status["state"] == "starting" and ident not in self.workers:
             manual_status["state"] = "interrupted"
         return {"id": ident, "title": approval.get("title") or ident, "cron": job["cron"],
-                "provider": ("Local Radiance" if provider == SCHEDULER_RADIANCE_PROVIDER
+                "provider": ("Brilliance (local)" if provider == SCHEDULER_RADIANCE_PROVIDER
                              else approval.get("provider_label") or provider),
                 "provider_enabled": approval["provider_enabled"],
                 "model": approval.get("model"), "recipe_id": approval.get("recipe_id"),
@@ -363,7 +363,7 @@ class Schedules:
         if saved_model:
             models.add(saved_model)
         if models:
-            providers[LOCAL_PROVIDER] = ({"id": LOCAL_PROVIDER, "label": "Local Radiance", "default_model": "",
+            providers[LOCAL_PROVIDER] = ({"id": LOCAL_PROVIDER, "label": "Brilliance (local)", "default_model": "",
                                           "models": [{"id": model, "label": model} for model in sorted(models)]}, None)
         opted_in = self.runtime.provider_opt_ins()
         for source, raw in self.declared_providers():
@@ -472,7 +472,7 @@ class Schedules:
             ident = "recipe-" + secrets.token_hex(16)
             presentation = {
                 "title": approved.recipe["title"], "recipe_id": review.recipe_id, "digest": approved.digest,
-                "provider_label": review.provider["display_name"] if review.provider else "Local Radiance",
+                "provider_label": review.provider["display_name"] if review.provider else "Brilliance (local)",
             }
             keyed = selection.provider if review.provider and review.provider["requires_auth"] else None
             if keyed and runtime.provider_opt_ins().get(keyed) != review.provider["name"]:
@@ -637,7 +637,7 @@ class Schedules:
                 message = None
                 if skip:
                     state = "skipped"
-                    message = SKIP_REASONS.get(skip.get("reason"), "Radiance skipped this run.")
+                    message = SKIP_REASONS.get(skip.get("reason"), "The scheduler skipped this run.")
                 elif running.get("sessionId") == session and running.get("running"):
                     state = "running"
                 elif record.get("schedule_id") == ident:
