@@ -356,8 +356,9 @@ public:
      * rank and world size, off the hot path: e.g. libr4d's all-reduce sets up peer signal buffers
      * and IPC handles here. A negative return aborts startup; the caller names the kernel. */
     int  init_instance(Resolved& r, int rank, int world_size);
+    int64_t scratch_size(const Resolved& resolved, int rank, int world_size);
     /* The resolved options init_instance hands each kernel plugin, as `option.<key>` parameters
-     * (rad_abi.h). Set once per engine before its first init_instance; unset, every plugin gets
+     * (rad_abi.h). Set once per engine before sizing or initialization; unset, every plugin gets
      * its declared defaults, which is what a tool that runs no model delivers. */
     void set_plugin_options(std::shared_ptr<const ResolvedPluginOptions> o) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -397,6 +398,7 @@ public:
     void        clear_selections();
 
 private:
+    std::shared_ptr<const ResolvedPluginOptions> resolved_options_();
     struct Staged {
         void*                handle = nullptr;
         std::string          path, file, name;

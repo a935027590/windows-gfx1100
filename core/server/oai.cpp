@@ -2305,8 +2305,8 @@ static int clamp_max_tokens(size_t n_prompt, const OaiLimits& lim, const char* f
 /* The reasoning block by token id, and its budget.
  *
  * The render names the markers as text; the engine counts and closes the block by token, so the
- * markers are encoded here once per request. A marker that is not one token leaves the span
- * unknown: reasoning is still split out, but not counted and not closable by forcing a token.
+ * markers are encoded here once per request. Beyond the budget limit reasoning is still split
+ * out, but not counted or forced closed.
  * The opener matters only when the reply must open its own block.
  *
  * Budget spellings: vLLM's `thinking_token_budget`, Qwen's `thinking_budget`, and llama.cpp's.
@@ -2345,10 +2345,9 @@ static int parse_thinking_budget(const json& b, const OaiDeps& d, const OaiLimit
                    (render.think_starts_open ||
                     (!o.empty() && o.size() <= (size_t)kReasoningMaxSeq))) {
             /* Multi-token BPE / SPM `<think>` / `</think>` sequence: keep `span.close == -1`
-             * (`update_single = false`) so single-token `span.known()` contracts
-             * (`thinking_token_budget` and usage breakdown) stay unchanged, strip any BOS
+             * (`update_single = false`) so single-token device contracts stay unchanged, strip any BOS
              * metaspace prefix via mid-text encoding, and collect boundary-glued whitespace
-             * variants (`>\n`, `>\n\n`, `\n</`) for `<think>`-deferred grammar tracking. */
+             * variants (`>\n`, `>\n\n`, `\n</`) for bounds, usage and deferred grammar tracking. */
             const std::vector<int32_t> nl_ids = d.tok->encode("\n", false, true);
             const std::vector<int32_t> a_ids  = d.tok->encode("a", false, true);
             auto resolve_mt = [&](const std::string& raw, const std::vector<int32_t>& raw_ids,
@@ -2475,6 +2474,11 @@ static int parse_thinking_budget(const json& b, const OaiDeps& d, const OaiLimit
                     for (int32_t t : ol) span.add_open_last_alt(t);
                 }
             }
+            if (span.countable() && !render.think_frame.empty()) {
+                const auto frame = d.tok->encode(render.think_frame, false, true);
+                if (frame.size() == 1 && !span.matches_open_pos(0, frame[0]) &&
+                    !span.matches_close_pos(0, frame[0])) span.frame = frame[0];
+            }
         }
     }
     sp->reasoning = span;
@@ -2558,19 +2562,18 @@ static int parse_thinking_budget(const json& b, const OaiDeps& d, const OaiLimit
     std::string configured = "reasoning-effort-budgets." + effective_effort;
     const char* field = min_named ? min_named : named ? named : configured.c_str();
     /* Deployment defaults are conditional on a countable block, as the existing maximum is. */
-    if (!span.known() && !min_named && !named) return RAD_OK;
-    if (!span.known()) {
+    if (!span.countable() && !min_named && !named) return RAD_OK;
+    if (!span.countable()) {
         std::string why;
         if (render.think_close.empty())
             why = "this model's chat template has no reasoning block to hold bounds on";
-        else if (n_close != 1)
-            why = "this model's reasoning block ends in `" + render.think_close + "`, which is " +
-                  std::to_string(n_close) + " tokens, and bounds are held by masking that end "
-                  "as one token";
-        else
-            why = "this reply has to open its own reasoning block, and the opener `" +
-                  render.think_open + "` is " + std::to_string(n_open) + " tokens and does not "
-                  "start with a lone control token, so the block cannot be found by token";
+        else {
+            const bool closing = n_close == 0 || n_close > kReasoningBudgetMaxSeq;
+            why = std::string("this model's reasoning ") + (closing ? "closer `" : "opener `") +
+                  (closing ? render.think_close : render.think_open) + "` is " +
+                  std::to_string(closing ? n_close : n_open) + " tokens; bounds require 1 to " +
+                  std::to_string(kReasoningBudgetMaxSeq) + " tokens per delimiter";
+        }
         *err = err_unsupported(field, why);
         return RAD_E_UNSUPPORTED;
     }
@@ -3065,7 +3068,7 @@ int parse_chat_request(const std::string& body, const OaiDeps& d, const OaiLimit
     }
     /* A call quoted while thinking arms no lazy call grammar; the parser decides it later. */
     out->sp.grammar_after_reasoning = render.grammar_after_reasoning && out->sp.grammar_lazy &&
-                                      out->sp.reasoning.known();
+                                      out->sp.reasoning.countable();
 
     /* The format's end-of-turn markers join the caller's stop strings; both end generation with
      * `finish_reason: "stop"` (sink.cpp). n_client_stops records where the caller's end. */
@@ -3135,8 +3138,8 @@ int parse_chat_request(const std::string& body, const OaiDeps& d, const OaiLimit
     if (out->sp.thinking_min_tokens > 0) {
         /* The body minimum still needs its closer and at least one answer token. A reply that has
          * to open its own block also spends the opener (and, on Inkling, its frame) here. */
-        int64_t need = (int64_t)out->sp.thinking_min_tokens + 2;
-        if (!out->sp.reasoning.starts_open && out->sp.reasoning.open >= 0) ++need;
+        int64_t need = (int64_t)out->sp.thinking_min_tokens + out->sp.reasoning.effective_close_len() + 1;
+        if (!out->sp.reasoning.starts_open) need += out->sp.reasoning.effective_open_len();
         if (!out->sp.reasoning.starts_open && out->sp.reasoning.frame >= 0) ++need;
         if (out->max_tokens < need) {
             *err = err_bad("reasoning.min_tokens",

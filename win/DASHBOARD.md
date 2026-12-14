@@ -74,7 +74,9 @@ Local Models.
 ## Load a model
 
 1. Open **Local Models** and use **Recommended** to select a profile that fits your available GPUs. The
-   filters above the list are **Recommended**, **On this PC**, **Local files** and **All**. The
+   filters above the list are **Recommended**, **On this PC**, **Local files** and **All**. **All** groups
+   one model's profiles under its name: the recommended profile first, then rows that say what sets each
+   apart (**EAGLE drafter**, **pictures**, **16 GB cards**); point at a row for its full name. The
    list comes from the same catalog as Brilliance setup. **Official model list ↗**, in the page header,
    opens the README’s recommendations. Each row shows the model's name, its GPU count and size (marked
    **On this PC** when the file is here, or as a download), and a fit hint:
@@ -92,27 +94,35 @@ Local Models.
    or explicitly scan all fixed local drives. **Save scope** saves the choice for later.
    When several profiles use one file (such as a model's 16 GB-card profile and its full one), its row in
    **Local files** opens the one that suits this PC and names it.
-   **Save and scan** starts the scan and shows the paths and progress. You can cancel and
-   keep quick matches and the last completed catalog. The scan skips junctions, other reparse
+   **Save and scan** starts the scan and shows its progress in one line above the list; point at it
+   for the folders it covers. You can cancel and keep quick matches and the last completed catalog
+   (**Scan cancelled · last catalog shown**). The scan skips junctions, other reparse
    points, system folders and common application caches. It reads filenames, file sizes and
    the four-byte `.rad` signature. **Local files** shows the scan catalog, with each file's size and
    the model it loads with; point at a row to see its path. Files that disappear drop out of the list.
 3. Choose a profile in the displayed results. The pane on the right reads, top to bottom: the model's
-   name, one line with its GPU count, size and where the file is, the **Load …** button, then
+   name, one line with its GPU count, size and where the file is, the **Load** button (**Switch** while
+   another model runs; point at it for the profile it loads), then
    **Options**: **GPU**, **Model file** and **Advanced**. **Details**, below them, has the profile's
    name and a link to its files on Hugging Face. Open **Model file** to see the file's path, or use
-   **Use a different file** to browse or paste an absolute `.rad` path. For a missing model, **Review download…** lists files, revisions, known sizes,
+   **Use a different file** to browse or paste an absolute `.rad` path. If the profile marks the source
+   as archived, Local Models and Discover show a local-copy notice instead of offering a download.
+   **Load** still works with a detected file or one you choose. For other missing models, **Review download…** lists files, revisions, known sizes,
    the destination and available space. When the model is here but a file of its own is not (its chat template,
    drafter, weight sidecar or Looper adapter), the review lists those files alone. The combined size appears when every source reports
-   its size. The desktop app downloads into `user/models/` inside
+   its size, with the download time at 100 Mbit/s and 1 Gbit/s (a 76 GiB model takes about 1.8 h at
+   100 Mbit/s). Built-in model downloads use a fixed commit, including the MiniCPM5 first test. The desktop
+   app downloads into `user/models/` inside
    your portable folder unless you configured a model store. Deleting the portable folder deletes
-   models stored there. To save this download elsewhere, enter an absolute local folder, choose
+   models stored there, and the review says so under the folder field when the folder is inside it. To save
+   this download elsewhere, enter an absolute local folder, choose
    **Check folder** and review its available space. Confirm to start Brilliance’s fetcher. The
    app shows bytes, rate and time remaining. **Cancel download** keeps partial files so a later
    download can resume. Closing the app during a download asks whether to cancel it.
    For a gated repo, accept its terms at the source and configure the fetcher’s
    usual credentials before starting the dashboard.
-4. Open **GPU** to choose cards by name and PCI bus, as many as the profile runs on. With none picked
+4. Open **GPU** to choose cards by name and PCI bus (its summary reads, for example,
+   `R9700 · bus 9 · 31.9 GiB`; point at it for the full names), as many as the profile runs on. With none picked
    (**Automatic**), Brilliance uses the cards saved in Brilliance settings, or the first discrete GPUs.
    **Advanced** lets you override context tokens, parallel requests and the engine port, or turn drafting off.
    Blank values keep the profile's defaults; the engine port field shows the port the next load uses.
@@ -120,7 +130,9 @@ Local Models.
    Each profile remembers its GPUs, context, parallel requests and drafting from its last load, and
    restores them when you select it again, also after a restart. API mode is chosen for each load.
    Pipeline profiles (`experimental/*-pp2tp2`) run on two GPU pairs and start only with
-   `tools\serve-pipe.ps1`, so Desktop lists them but doesn't load them.
+   `tools\serve-pipe.ps1`, so Desktop doesn't load them. Selecting one shows its command in place of
+   the load controls, with this PC's first and last GPU pairs and the model file when it is here
+   (placeholders otherwise), and **Copy command**. Run it in PowerShell from the Brilliance folder.
 5. To check memory before loading, select a built-in one-GPU profile with its detected local model
    file and choose one discrete GPU explicitly by PCI bus. With the running model stopped, click
    **Estimate GPU memory**. **Planned GPU memory** shows the weights pool and KV cache budgets
@@ -132,7 +144,7 @@ Local Models.
    browsing. It reports actual placement and model-held GPU memory when available. The size
    beside the detected path is the file's size on disk. **Held by model** reports what the engine
    accounts for at runtime. The KV figure from **Planned GPU memory** is a capacity budget.
-   **Switch to …** checks the replacement profile, local files, API key reference, port and estimated
+   **Switch** checks the replacement profile, local files, API key reference, port and estimated
    host RAM before stopping the current server. The current port can be reused. If a check fails,
    the current model stays available and the app explains why. The estimate uses currently available
    RAM, so you may need to stop the current model yourself to free memory. After the checks pass,
@@ -140,9 +152,13 @@ Local Models.
    GPU allocation and other launch errors can still occur after the switch starts.
    While a model loads, **Running model** shows what the engine is doing (preparing, reading the
    model file, starting), how much of the file it has read and how long the load has taken. A large model
-   takes a few minutes. If a load fails, the message names the cause in plain words when the log shows a
-   known one (another program on the port, the API key, a missing architecture plugin, a missing file, not
-   enough system RAM or GPU memory) and says what to try next. Otherwise it points to the log.
+   takes a few minutes. The first start after installing or updating Brilliance can take about two
+   minutes before the engine reports anything, while Windows security checks the new files; it happens
+   once per version, and **Running model** says so after 30 s. If a load fails, the message names the
+   cause in plain words when the log shows a known one (a Brilliance folder whose path contains `!` or
+   `%`, another program on the port, the API key, a missing architecture plugin, a missing file, not
+   enough system RAM or GPU memory) and says what to try next. Otherwise it points to the log. A refused
+   API key reference clears as soon as you change the key field or the **Enable local API** box.
    Open **Startup log** to see the engine's launch output. **Stop …** drains the named server.
    Closing the browser
    leaves the companion running. Ctrl-C in the companion’s PowerShell cancels a download or drains
@@ -203,10 +219,11 @@ Hugging Face requests.
 **Running model** has three buttons: **Chat with …** opens or continues a Goose chat in Sandbox,
 **Server dashboard ↗** opens Fleet, the Radiance engine's own server page, in your browser, and
 **Stop …** stops the model. A stop can take a while, since the engine first finishes its step and
-drains its requests. If the model has not stopped after 120 s, the Desktop says the server did not
-stop and offers Stop again. The engine is usually still stopping: wait, and watch **Running model** or
-the server log. A second **Stop …** sends a second Ctrl-Break, and that ends the engine at once, in the
-middle of its teardown, instead of letting it drain. Use the configured key at the Fleet prompt, or expand **Key for the server
+drains its requests. If the model has not stopped after 120 s, **Running model** stays at
+**Stopping** and says "Still stopping" with the time so far, while the engine finishes its work and
+frees the cards. The Desktop sends only one stop: it never sends a second Ctrl-Break (that would end the
+engine at once, in the middle of its teardown) and offers no force option. Wait, and watch **Running
+model** or the server log. Stop is offered again only if the first stop never reached the engine. Use the configured key at the Fleet prompt, or expand **Key for the server
 dashboard** to copy the temporary key. The browser opens a loopback address without the key. Fleet's
 **Engine Sandbox** tests the server directly. To stop from any page, select the model status at the
 bottom of the sidebar (top right at narrow widths) to jump to **Running model**.
@@ -218,8 +235,8 @@ bottom of the sidebar (top right at narrow widths) to jump to **Running model**.
 - **GPU and PCI bus:** GPU is your graphics card. The PCI bus number tells cards apart when a PC has more
   than one. Integrated graphics are listed but not used for models.
 - **Context:** how much text the model can see at once, in tokens. A token is about three quarters of a word.
-- **Parallel requests:** how many conversations the model serves at the same time. Each one reserves room
-  for its own context.
+- **Parallel requests:** how many conversations the model serves at the same time. They share one pool of
+  context memory, so one long conversation can make the others wait.
 - **Drafting:** guessing ahead so replies come faster, by a small helper model or one built into the model
   file. **Off** turns every kind off. Leave it on unless a load fails.
 - **KV cache:** GPU memory that holds the conversation the model has read so far. Longer context needs more.
@@ -266,6 +283,27 @@ current selection if the new model cannot accept media already in the conversati
 cancels the active turn and any pending tool requests. The control shows when stopping starts
 the next turn with fresh context.
 
+**Chat or Agent.** The choice beside **New chat** shows the open chat's mode. **Chat**, the default, is a
+plain chat: Brilliance turns off Goose's default extensions for that chat (Developer, Summon, Top Of Mind and
+Extension Manager), and the composer says **Message** and the model's name. Switch to **Agent** for tools,
+subagents and extensions: Goose as before, with / commands and @ files in the composer. On MiniCPM5-2B the
+first turn is 5,932 prompt tokens in Chat against 8,360 in Agent; the rest is Goose's own instructions.
+
+You can switch an open chat between Chat and Agent while it is idle. The change applies from your next
+message, and because Goose's instructions change with the tools, the model re-reads the conversation once.
+History remembers each chat's latest mode, and chats saved before modes existed reopen as Agent. **New
+chat** always starts in Chat; with no chat open, the choice sets the mode of the next one, as does **Load
+and chat** in Local Models. Recipes and schedules keep their own extension settings, and a recipe chat can't
+be switched.
+
+Goose spends about 9K tokens on its instructions and tools before your first message, so the model's
+context decides how long a Sandbox chat can run. Below 12,288 context tokens a notice above the composer
+says replies will fail. Below 20,480 it says the context is enough for short chats only. Its **Open Local
+Models** button opens **Advanced** for the loaded profile. A turn that doesn't fit says how much context
+the model has and what to change. Below 16,384 that means setting **Context tokens** to 16,384 or more and
+loading again. At 16,384 or more it means starting a new chat or raising **Context tokens**. Local Models
+shows the same 9K hint under **Context tokens** when the value, typed or the profile's, is below 16,384.
+
 Use **Attach files** or drop files on the composer. You can also paste an image into
 the message. The file picker lists the inputs the loaded chat model supports.
 Sandbox accepts PNG, JPEG, WebP and GIF images, MP4, WebM, MOV and MKV videos, and WAV,
@@ -283,7 +321,7 @@ starts a fresh Goose context for the next message in the same working folder. Us
 Use **Working folder** in Sandbox to choose an existing local folder for Goose. Changing it in an active
 chat opens a fresh chat. A blank path uses a dashboard session folder.
 
-Goose starts with **Ask before using tools** and the Developer tools. Each tool permission request shows the
+An Agent chat starts with **Ask before using tools** and the Developer tools. Each tool permission request shows the
 operation, its inputs, and the working folder, with **Allow once** and **Deny**. Approved tool calls
 run as your Windows account. Tool requests and outcomes appear inline and under **Tool activity**.
 Use **Goose settings → Tool permissions** for saved rules that apply across chats. The model needs
@@ -327,7 +365,10 @@ The local model's token goes only to the Goose process connected to Brilliance's
 [Goose credential storage](https://github.com/aaif-goose/goose/blob/v1.62.0/crates/goose/src/config/base.rs#L1068) · [Windows keyring target and encoding](https://github.com/open-source-cooperative/keyring-rs/blob/v3.6.3/src/windows.rs#L224)
 
 **History** searches saved conversations by title, model and message text. Use the search result
-to jump to an older message, or open the chat from **Recent chats** in Sandbox. At narrow widths,
+to jump to an older message, or open the chat from **Recent chats** in Sandbox, where each chat starts
+with the time of its latest activity. Chats show their model by its catalog name. When a chat's model
+is on this PC and nothing is loaded, **Load <model> and continue** loads it and resumes the chat once
+it is ready; otherwise **Find model** opens it in Local Models. At narrow widths,
 use History to reach the same chats. Rename from either view. **Fork** previews the part of a
 completed conversation the branch will keep. **Edit** on a completed prompt previews the part to
 replace and saves a recovery copy in History. These actions depend on native Goose support and

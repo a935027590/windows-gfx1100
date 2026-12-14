@@ -87,6 +87,14 @@ class FitTests(unittest.TestCase):
 
 
 class SharedFileTests(unittest.TestCase):
+    def test_inkling_full_download_looks_small_enough_but_needs_the_capped_layout(self):
+        full = entry("inkling2-mini-iqr-v4-1card", download_gib=14.43)
+        small = entry("inkling2-mini-iqr-v4-1card-16g", download_gib=14.43, placement="expert_tiered",
+                      host_bytes=16 * GIB, cap=14336, recommended=False)
+        for entries in ([full, small], [small, full]):
+            self.assertIs(best_profile(entries, [RX9060], 32 * GIB), small)
+            self.assertIs(best_profile(entries, [R9700], 32 * GIB), full)
+
     def test_the_layout_that_suits_the_card(self):
         for cards, wanted in (([R9700], "qwen4-35b-1card-df2"), ([RX9060], "qwen4-35b-1card-16g")):
             with self.subTest(card=cards[0]["name"]):
@@ -176,7 +184,39 @@ class DashboardTests(unittest.TestCase):
         view = self.app.catalog_view()
         self.assertEqual(view["local_models"][0]["profile"], "qwen4-35b-1card-df2")
         self.adapters = [RX9060]
-        self.assertEqual(self.app.catalog_view()["local_models"][0]["profile"], "qwen4-35b-1card-16g")
+        view = self.app.catalog_view()
+        self.assertEqual(view["local_models"][0]["profile"], "qwen4-35b-1card-16g")
+        self.assertEqual([item["profile"] for item in view["profiles"] if item["recommended"]],
+                         ["qwen4-35b-1card-16g"])
+
+    def test_16g_recommendation_preserves_unknown_pin_room_and_respects_shortages(self):
+        self.adapters = [RX9060]
+        for estimated, room, need, state in ((True, None, 16, "unknown"), (False, None, 16, "unknown"),
+                                             (False, 0, 16, "short"), (True, None, 80, "short")):
+            with self.subTest(estimated=estimated, room=room, need=need):
+                full = entry("inkling2-mini-iqr-v4-1card", download_gib=14.43)
+                small = entry("inkling2-mini-iqr-v4-1card-16g", placement="expert_tiered", cap=14336,
+                              host_bytes=need * GIB, recommended=False)
+                small.update(host_pool_mib=6144, host_estimated=estimated, pin_room=room)
+                data = {"profiles": [full, small], "local_models": [{"name": FILE}]}
+                with patch.object(self.app.catalog, "list", return_value=data):
+                    view = self.app.catalog_view()
+                self.assertEqual(small["fit"]["state"], state)
+                if state == "unknown":
+                    self.assertIn("Pin cap unknown", small["fit"]["reason"])
+                expected = full if state == "short" else small
+                self.assertEqual(view["local_models"][0]["profile"], expected["profile"])
+                self.assertEqual([item for item in view["profiles"] if item["recommended"]], [expected])
+
+    def test_recommended_inkling_uses_the_same_layout_as_local_files(self):
+        full = entry("inkling2-mini-iqr-v4-1card", download_gib=14.43)
+        small = entry("inkling2-mini-iqr-v4-1card-16g", placement="expert_tiered", cap=14336, recommended=False)
+        self.adapters = [RX9060]
+        data = {"profiles": [full, small], "local_models": [{"name": FILE}]}
+        with patch.object(self.app.catalog, "list", return_value=data):
+            view = self.app.catalog_view()
+        self.assertEqual(view["local_models"][0]["profile"], small["profile"])
+        self.assertEqual([item for item in view["profiles"] if item["recommended"]], [small])
 
     def test_pipeline_profiles_and_wrong_gpu_counts_are_refused(self):
         with self.assertRaisesRegex(ValueError, "serve-pipe"):

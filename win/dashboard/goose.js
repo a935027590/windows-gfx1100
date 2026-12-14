@@ -1,4 +1,4 @@
-import { chooseWorkingFolder, findModelProfile, json, preferences } from "./dashboard.js";
+import { chooseWorkingFolder, findModelProfile, json, loadAndContinue, loadableProfile, modelTitle, preferences } from "./dashboard.js";
 import { SandboxComposer } from "./goose_composer.js";
 import { renderContextMessage, renderContextNotices } from "./goose_context.js";
 import { modelLabel, mountModelPicker } from "./goose_models.js";
@@ -78,12 +78,14 @@ function renderModelChoices() {
     state.models = choices;
     model.replaceChildren();
     if (!choices.length) model.add(new Option(state.defaults.local ? "No model loaded" : "Choose a provider model", ""));
-    for (const name of choices) model.add(new Option(name, name));
+    for (const name of choices) model.add(new Option(state.defaults.local ? modelTitle(name) : name, name));
     if (choices.includes(old)) model.value = old;
     else if (choices.includes(state.chat?.model)) model.value = state.chat.model;
     else if (choices.includes(state.defaults.model)) model.value = state.defaults.model;
     if (!state.chat?.messages.length) renderMessages([]);
   }
+  // Titles arrive with the catalog, which can come after the first list.
+  if (state.defaults.local) for (const option of model.options) if (option.value) option.text = modelTitle(option.value);
   controls();
 }
 
@@ -353,6 +355,12 @@ function updateHistoryActions(locked, available) {
   $("history-choose-provider").hidden = !choosing;
   $("history-load-model").hidden = !savedChat || choosing || savedChat.local === false ||
     state.localModels.includes(savedChat.model);
+  // A model on this PC with nothing loaded: one click loads it and continues this chat; otherwise Find model.
+  const loadable = savedChat && !$("history-load-model").hidden ? loadableProfile(savedChat.model) : null;
+  $("history-load-model").textContent = loadable ? `Load ${modelTitle(savedChat.model)} and continue` : "Find model";
+  $("history-load-model").className = loadable ? "primary" : "secondary";
+  $("resume-chat").className = loadable ? "secondary" : "primary";
+  $("history-load-model").disabled = Boolean(locked && loadable);
   $("delete-chat").disabled = Boolean(state.acting || !savedChat || savedChat.id === state.chat?.session);
   $("rename-saved-chat").disabled = $("export-saved-chat").disabled = !savedChat;
 }
@@ -388,6 +396,13 @@ function controls() {
   for (const { row } of attachments) row.querySelector("button").disabled = state.sending;
   $("send").disabled = inputLocked;
   $("send").textContent = chat?.busy ? "Queue draft" : "Send";
+  // The mode choice shows the open chat's mode and switches it, or picks the mode of the next chat.
+  const modeChoice = $("chat-mode");
+  if (active && chat.mode && !state.modeSwitching) modeChoice.value = chat.mode;
+  modeChoice.disabled = Boolean(state.modeSwitching || (active && (!usable || locked || chat.state !== "ready")));
+  // Chat mode is a plain chat without Goose's extensions, so the composer doesn't offer / commands and @ files.
+  const chatMode = (active ? chat.mode : modeChoice.value) === "chat";
+  prompt.placeholder = chatMode ? `Message ${chat?.model || model.value || "the model"}` : "Message Goose · / commands · @ files";
   composerFeature?.render(chat, inputLocked);
   renderAttachmentStatus(types);
   for (const id of ["workspace-path", "workspace-browse", "workspace-apply"]) $(id).disabled = Boolean(locked);
@@ -605,7 +620,7 @@ async function showSavedChat(id, { start, anchor } = {}) {
       [chat.model, chat.resumable ? "Choose a provider and model to resume." :
         "Choose a provider and model to continue with fresh context."].filter(Boolean).join(" · ") :
       chat.local === false ? `${chat.model} · ${chat.provider}` :
-        state.localModels.includes(chat.model) ? chat.model : `Load ${chat.model} to continue this chat.`;
+        state.localModels.includes(chat.model) ? modelTitle(chat.model) : `Load ${modelTitle(chat.model)} to continue this chat.`;
     if (chat.working_folder) $("saved-model").textContent += ` · ${chat.working_folder}`;
     const messages = $("saved-messages");
     messages.replaceChildren();
@@ -725,7 +740,9 @@ async function poll() {
 }
 
 async function bind(workspace = state.workspace) {
-  if (!model.value || !await command("session", { model: model.value, workspace })) return false;
+  // From an open chat, a new chat starts in Chat; otherwise it takes the chosen mode.
+  const mode = state.chat?.session ? "chat" : $("chat-mode").value;
+  if (!model.value || !await command("session", { model: model.value, workspace, mode })) return false;
   const deadline = performance.now() + 45_000;
   while (state.chat?.state === "starting" && performance.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 220));
@@ -736,6 +753,8 @@ async function bind(workspace = state.workspace) {
 
 function workspaceStatus(message, failed = false) {
   const status = $("workspace-status");
+  const field = $("workspace-path").value.trim();
+  if (!failed && field && /^(?:Goose is working in|The next chat will use) /.test(message) && message.endsWith(field)) message = "";
   status.textContent = message;
   status.classList.toggle("error", failed);
   const current = state.chat?.workspace || state.workspace;
@@ -806,6 +825,18 @@ document.addEventListener("brilliance:status", ({ detail }) => {
 });
 void loadDefaults();
 model.addEventListener("change", controls);
+$("chat-mode").addEventListener("change", async () => {
+  const chat = state.chat, mode = $("chat-mode").value;
+  if (!chat?.session || chat.mode === mode) return controls();
+  // Applies from the next message; the model re-reads the conversation once.
+  state.modeSwitching = true;
+  try {
+    if (!await command("mode", { session: chat.session, mode })) $("chat-mode").value = chat.mode;
+  } finally {
+    state.modeSwitching = false;
+    controls();
+  }
+});
 historyUI = createHistory({
   showSaved: showSavedChat, openHistory, historyStatus, refreshChat: () => refresh(true), showFound,
 });
@@ -820,9 +851,15 @@ $("history").addEventListener("close", () => {
 });
 $("history-load-model").addEventListener("click", () => {
   if (!savedChat) return;
-  const id = savedChat.model;
+  const { id, model: chatModel } = savedChat;
+  const loadable = loadableProfile(chatModel);
   $("history").close();
-  void findModelProfile(id);
+  if (!loadable) {
+    void findModelProfile(chatModel);
+    return;
+  }
+  location.hash = "chat";
+  void loadAndContinue(chatModel, () => command("resume", { id }));
 });
 $("history-choose-provider").addEventListener("click", () => {
   $("history").close();

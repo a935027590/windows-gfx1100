@@ -15,6 +15,9 @@
 #include "rad_core.h"
 #include "fleet/config.h"
 #include "fleet/policy.h"
+#if defined(_WIN32)
+#include "os/host_budget.h"
+#endif
 #include "plugin/registry.h"
 #include "util/json.h"
 
@@ -47,6 +50,23 @@ std::string yaml_of(std::vector<std::string> args) {
 }  // namespace
 
 /* ------------------------------------------------------------------ taken */
+
+#if defined(_WIN32)
+TEST(fleet_configured_memory_cannot_bypass_the_pin_cap_or_park_reserve) {
+    fleet::FleetConfig config;
+    REQUIRE_EQ(yload("memory: {host-mib: 4096}\nmodels:\n  a: {model: /m/a.rad}\n", &config), RAD_OK);
+    using hb::Bytes;
+    constexpr int64_t gib = int64_t{1} << 30;
+    const auto host = Bytes::known(64 * gib);
+    const auto unlimited = Bytes::unbounded();
+    CHECK(hb::fleet_budget(host, unlimited, config.host_mib, Bytes::known(0)) == Bytes::known(0));
+    CHECK(hb::fleet_budget(host, unlimited, config.host_mib, Bytes::unknown()) == Bytes::unknown());
+    const auto capacity = hb::fleet_budget(host, unlimited, config.host_mib, unlimited);
+    CHECK(capacity == Bytes::known(4 * gib));
+    CHECK(hb::fleet_room(capacity, 0, Bytes::unknown(), 0) == Bytes::unknown());
+    CHECK(hb::fleet_room(capacity, 0, Bytes::known(8 * gib + 1), 0) == Bytes::known(1));
+}
+#endif
 
 TEST(one_model_is_an_engine_config) {
     fleet::FleetConfig fc;

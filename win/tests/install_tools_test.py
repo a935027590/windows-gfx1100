@@ -3,6 +3,7 @@
   - win/tools/recommended_quants.py --setup (libexec/brilliance/recommended.json in the package, what
     serve.ps1 -Setup suggests): every recommended profile has a download size and a speed from
     README's tables, the first test is MiniCPM5-2B, and each card count's suggestion is the fastest;
+  - the first test and every recommended profile pin their model download to a full commit id;
   - win/tools/scoop_manifest.py on a fixture assets folder: the version, URL and hash, the package
     one folder down, user\\ persisted, the checkver regex finding a release in GitHub's JSON, the
     autoupdate URL rebuilding the real one; a ZIP that does not match its .sha256, or has none,
@@ -54,6 +55,19 @@ for k, prof in data["suggested"].items():
     if pick:
         check(pick[0]["total_tok_s"] == max(e["total_tok_s"] for e in same if e["total_tok_s"] is not None), "the %s-card suggestion is the fastest" % k)
 check(set(data["suggested"]) >= {"1", "2", "4"}, "a suggestion for 1, 2 and 4 cards: %s" % data["suggested"])
+
+# Each setup profile downloads the container tested with it: one model `# brilliance-fetch:` line
+# whose revision is a full commit id, never a branch such as `main` (serve.ps1 -Fetch and the desktop app
+# both download from that line).
+FETCH_LINE = re.compile(r"^\s*#\s*brilliance-fetch\s*:\s*(\S+)\s+(\S+)", re.MULTILINE)
+smokes, smoke_problems = rq.readme_smokes(REPO)
+check(not smoke_problems and smokes, "README's recommended list reads: %s" % smoke_problems)
+for prof in sorted({r["recommended"] for r in smokes} | {data["first_test"]["profile"]}):
+    with open(os.path.join(REPO, "win", "profiles", prof + ".yaml"), encoding="utf-8-sig") as f:
+        lines = FETCH_LINE.findall(f.read())
+    check(len(lines) == 1, "%s has one brilliance-fetch line: %s" % (prof, lines))
+    check(all(re.fullmatch(r"[0-9a-f]{40}", rev) for _, rev in lines),
+          "%s fetches at a full commit id, not a branch: %s" % (prof, lines))
 
 sm = load("scoop_manifest")
 base = os.environ.get("RAD_TEST_TMPDIR") or tempfile.gettempdir()

@@ -2255,10 +2255,8 @@ TEST(glm53_serves_tools_from_its_template) {
     CHECK_EQ(pm.tool_calls[0].arguments, std::string("{\"path\":\"/a\",\"limit\":3}"));
 }
 
-/* A template writing each call as a JSON object is not a describable format: the model still
- * chats with reasoning split, and a request with tools is refused with the reason. */
-TEST(a_template_whose_calls_cannot_be_described_refuses_tools_and_still_chats) {
-    const std::string tmpl =
+static std::string hermes_template() {
+    return
         "{%- if tools -%}<|im_start|>system\n# Tools\n{%- for t in tools %}\n{{ t | tojson }}"
         "{%- endfor %}\nCall a tool as <tool_call>\n{\"name\": ..., \"arguments\": ...}\n"
         "</tool_call><|im_end|>\n{%- endif -%}"
@@ -2269,6 +2267,80 @@ TEST(a_template_whose_calls_cannot_be_described_refuses_tools_and_still_chats) {
         "{\"name\": \"{{ tc.function.name }}\", \"arguments\": {{ tc.function.arguments | tojson }}}"
         "\n</tool_call>{%- endfor -%}{%- endif -%}<|im_end|>\n{%- endfor -%}"
         "{%- if add_generation_prompt -%}<|im_start|>assistant\n<think>\n{%- endif -%}";
+}
+
+TEST(hermes_envelopes_use_the_template_grammar_and_stream_at_every_cut) {
+    ChatFormat format;
+    std::string refused, why;
+    CHECK_OK(chat_format_from_template(hermes_template(), "", "<|im_end|>", &format, &refused, &why));
+    REQUIRE(format.json_envelope_only());
+    CHECK(refused.empty());
+    ReplyOptions options;
+    options.tools = &agent_tools();
+    const auto parser = parser_of(format, options);
+    REQUIRE(parser);
+    const std::string first = "<tool_call>\r\n"
+        R"({"name": "read", "arguments": {"path":"<tool_call>x</tool_call>\n", "limit":3}})"
+        "\n</tool_call>";
+    const std::string second = R"(<tool_call>{"name":"read","arguments":{}}</tool_call>)";
+    const std::string reply = "<think>\nLook.\n</think>\n" + first + "\n" + second;
+    bool strict = false;
+    const auto parsed = reply_parse(*parser, reply, &strict);
+    REQUIRE_EQ(parsed.calls.size(), 2u);
+    CHECK(strict);
+    CHECK_EQ(parsed.calls[0].name, std::string("read"));
+    CHECK_EQ(parsed.calls[0].at, reply.find("<tool_call>"));
+    CHECK_EQ(parsed.calls[1].at, reply.rfind("<tool_call>"));
+    CHECK(parsed.calls[0].closed && parsed.calls[1].closed);
+    CHECK_EQ(json::parse(parsed.calls[0].arguments).at("path").get<std::string>(),
+             std::string("<tool_call>x</tool_call>\n"));
+    check_stream_ok(*parser, reply);
+    const auto grammar = make_grammar(format, agent_tools());
+    CHECK(grammar.lazy);
+    REQUIRE_EQ(grammar.trigger_words.size(), 1u);
+    CHECK_EQ(grammar.trigger_words.front(), std::string("<tool_call>"));
+    CHECK_EQ(gbnf_admits(grammar.text, first + "\n" + second), 1);
+    CHECK_EQ(gbnf_admits(grammar.text, R"(<tool_call>{"name":"unknown","arguments":{}}</tool_call>)"), 0);
+    for (const std::string body : { R"({"arguments":{},"name":"read"})", R"({"name":"read"})" }) {
+        const auto text = "<tool_call>" + body + "</tool_call>";
+        const auto message = reply_parse(*parser, text, &strict);
+        REQUIRE_EQ(message.calls.size(), 1u);
+        CHECK(!strict);
+        CHECK_EQ(message.calls[0].arguments, std::string("{}"));
+        check_stream_ok(*parser, text);
+    }
+    for (const std::string body : { R"({"arguments":{}})", R"({"name":false})",
+                                    R"({"name":""})",
+                                    R"({"name":"<tool_call>{}</tool_call>","arguments":false})",
+                                    R"({"name":"read","arguments":[]})",
+                                    R"({"name":"read","arguments":{"a":}})", R"({"name":"read")" }) {
+        const auto text = "<tool_call>" + body + "</tool_call>";
+        const auto message = reply_parse(*parser, text, &strict);
+        CHECK(message.calls.empty());
+        CHECK_EQ(message.content, text);
+        CHECK(!strict);
+        check_stream_ok(*parser, text);
+    }
+    const auto truncated = second.substr(0, second.size() - 1);
+    CHECK(reply_parse(*parser, truncated).calls.empty());
+    check_stream_ok(*parser, truncated);
+    std::shared_ptr<Vocab> vocab = vocab_with(hermes_template());
+    REQUIRE(vocab);
+    server::ChatTemplateBridge bridge;
+    CHECK_OK(bridge.init(*vocab));
+    CHECK(bridge.tool_refusal().empty());
+    const auto render = bridge_render(bridge, agent_tools());
+    REQUIRE(render.parser);
+    CHECK_EQ(bridge_parse(render, "Look.\n</think>\n" + first).tool_calls.size(), 1u);
+    const auto plain = bridge_render(bridge, json::array());
+    REQUIRE(plain.parser);
+    CHECK(bridge_parse(plain, "Look.\n</think>\n" + first).tool_calls.empty());
+}
+
+TEST(a_template_whose_calls_cannot_be_described_refuses_tools_and_still_chats) {
+    std::string tmpl = hermes_template();
+    tmpl.insert(tmpl.find("{\"name\": \"{{"), "[");
+    tmpl.insert(tmpl.find("\n</tool_call>", tmpl.find("tc.function.arguments")), "]");
     std::shared_ptr<Vocab> v = vocab_with(tmpl);
     REQUIRE(v != nullptr);
     server::ChatTemplateBridge br;

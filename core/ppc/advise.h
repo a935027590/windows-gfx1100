@@ -50,7 +50,7 @@ struct PlanFigures {
     int         world = 0;      /* the model's tp */
     bool        admitted = false;
     std::string refusal;        /* why the plan was refused, when it was */
-    int64_t     proc_cap = -1;  /* this process's own pin cap; <= 0 unknown */
+    int64_t     proc_cap = -1;  /* this process's own pin cap; < 0 unknown, 0 no room */
     int64_t     avail = -1;     /* Available RAM when the process planned */
     int64_t     pins = 0;       /* the pools this process pins (every rank it holds) */
     int64_t     prefix_tier = 0;/* the prefix cache's host tier (prefix-cache-mib) */
@@ -75,7 +75,7 @@ struct AdviseIn {
     int64_t     floor = 0;             /* the owner's host-RAM floor (job.h ram_floor) */
     int64_t     one_cap = -1;          /* what one process that sees `world` cards may pin */
     int64_t     card_cap = -1;         /* what a one-card process may pin */
-    int64_t     job_limit = -1;        /* the resolved job pin limit; <= 0 none */
+    int64_t     job_limit = -1;        /* the resolved job pin limit; < 0 none, 0 no room */
     std::string job_limit_source;
     std::vector<std::string> ppc_refusals;   /* config_refusals: the settings PPC refuses */
     bool        have_one = false, have_ppc = false;

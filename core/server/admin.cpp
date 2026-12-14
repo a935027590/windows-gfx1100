@@ -26,6 +26,7 @@
 /* Brilliance: the release, source commit and upstream pin, generated at build time
  * (win/cmake/brl_identity.cmake). */
 #include "brl_identity.h"
+#include "brl_plugin_sdk.h"
 #endif
 
 namespace rad {
@@ -79,7 +80,8 @@ HttpResponse Server::handle_version(const HttpRequest&) {
     /* Brilliance: the Windows port's own release and source commit, and the upstream tag and
      * commit it is pinned to, beside upstream's version and ABI, which stay as they are. */
     o["brilliance"]  = { { "version", BRILLIANCE_VERSION }, { "commit", BRILLIANCE_COMMIT },
-                         { "upstream", BRILLIANCE_UPSTREAM } };
+                         { "upstream", BRILLIANCE_UPSTREAM },
+                         { "windows_plugin_abi", (int)BRL_PLUGIN_ABI_VERSION } };
 #endif
     metrics_.observe_http(200);
     return HttpResponse::json_body(200, json_dump(o));
@@ -437,6 +439,10 @@ std::string Server::capabilities_json() const { return capabilities().dump(); }
 
 json Server::capabilities() const {
     json caps;
+    if (!opt_.vram_fit_notice.empty()) {
+        caps["vram_fit_notice"] = opt_.vram_fit_notice;
+        caps["max_num_seqs"] = opt_.max_seqs;
+    }
     const bool rerank = is_reranker(deps_.embed);
     caps["chat"]      = !rerank && deps_.chat != nullptr;
     caps["tools"]     = !rerank && deps_.chat && deps_.chat->supports_tools();

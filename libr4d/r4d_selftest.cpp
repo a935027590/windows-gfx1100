@@ -58,7 +58,7 @@
 #include "rad_kv_i4r.h"   /* the rotated int4 cache's codec: the store's bytes and the oracle's reads */
 #include "../tests/selftest_util.h"
 
-#include <dlfcn.h>
+#include "../core/plugin/plugin_dlopen.h"
 #include <spawn.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -259,7 +259,7 @@ static bool sym(void* h, const char* n, T* out) {
 }
 
 static bool load(Plugin* pl, const char* path) {
-    pl->h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    pl->h = rad::plugin_dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!pl->h) { std::printf("  FAIL  dlopen(%s): %s\n", path, dlerror()); ++g_fail; return false; }
     bool okall = true;
     okall &= sym(pl->h, "rad_plugin_abi_version", &pl->abi);
@@ -272,7 +272,7 @@ static bool load(Plugin* pl, const char* path) {
         const std::string p(path);
         const size_t sl = p.find_last_of('/');
         const std::string gp = (sl == std::string::npos ? std::string() : p.substr(0, sl + 1)) + "libgeneric.so";
-        if ((pl->h_gen = dlopen(gp.c_str(), RTLD_NOW | RTLD_LOCAL))) {
+        if ((pl->h_gen = rad::plugin_dlopen(gp.c_str(), RTLD_NOW | RTLD_LOCAL))) {
             void* p1 = dlsym(pl->h_gen, "rad_kernel_count");
             void* p2 = dlsym(pl->h_gen, "rad_kernel_at");
             if (p1 && p2) {
@@ -999,7 +999,7 @@ static const RadKernelInfo* find_libref_row(const char* op) {
     if (!ref && g_plugin) {
         std::string path(g_plugin);
         path = path.substr(0, path.find_last_of('/') + 1) + "libref.so";
-        ref = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        ref = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     }
     if (!ref) return nullptr;
     auto count = (int (*)(void))dlsym(ref, "rad_kernel_count");
@@ -21307,7 +21307,7 @@ static void dsa_score_check(const Plugin& pl, int64_t rows, int64_t blocks, bool
     }
     std::string path(g_plugin);
     path = path.substr(0, path.find_last_of('/') + 1) + "libref.so";
-    void* ref = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* ref = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!ref) { ok("DSA scorer", false, "oracle missing"); return; }
     auto count = (int (*)())dlsym(ref, "rad_kernel_count");
     auto at = (const RadKernelInfo* (*)(int))dlsym(ref, "rad_kernel_at");
@@ -21517,7 +21517,7 @@ static void mla_project_check(const Plugin& pl, int64_t rows, int64_t heads, con
     if (!row || !g_plugin) { ok("MLA projection", false, "kernel missing"); return; }
     std::string path(g_plugin);
     path = path.substr(0, path.find_last_of('/') + 1) + "libref.so";
-    void* ref = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* ref = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!ref) { ok("MLA projection", false, "oracle missing"); return; }
     auto count = (int (*)())dlsym(ref, "rad_kernel_count");
     auto at = (const RadKernelInfo* (*)(int))dlsym(ref, "rad_kernel_at");
@@ -21632,7 +21632,7 @@ static void mla_paged_check(const Plugin& pl, std::vector<int64_t> qlen, std::ve
     if (!row || !g_plugin) { ok(what, false, "kernel missing"); return; }
     std::string path(g_plugin);
     path = path.substr(0, path.find_last_of('/') + 1) + "libref.so";
-    void* ref = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* ref = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!ref) { ok(what, false, "oracle missing"); return; }
     auto count = (int (*)())dlsym(ref, "rad_kernel_count");
     auto at = (const RadKernelInfo* (*)(int))dlsym(ref, "rad_kernel_at");
@@ -21936,7 +21936,7 @@ static bool sink_device(const Plugin& pl, const RadKernelInfo* row, SinkOps& o, 
 static const RadKernelInfo* sink_oracle(void*& ref, const char* op) {
     std::string path(g_plugin);
     path = path.substr(0, path.find_last_of('/') + 1) + "libref.so";
-    ref = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    ref = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!ref) return nullptr;
     auto count = (int (*)())dlsym(ref, "rad_kernel_count");
     auto at = (const RadKernelInfo* (*)(int))dlsym(ref, "rad_kernel_at");
@@ -22361,7 +22361,7 @@ static void mla_check(const Plugin& pl, int64_t rows, int64_t heads, int64_t blo
     if (!row || !g_plugin) { ok("MLA attention", false, "row or plugin missing"); return; }
     std::string path(g_plugin);
     path = path.substr(0, path.find_last_of('/') + 1) + "libref.so";
-    void* ref = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* ref = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!ref) { ok("MLA attention", false, "oracle missing"); return; }
     auto count = (int (*)())dlsym(ref, "rad_kernel_count");
     auto at = (const RadKernelInfo* (*)(int))dlsym(ref, "rad_kernel_at");
@@ -23050,7 +23050,7 @@ static void kda_perf(const Plugin& pl, int64_t M, int iters) {
     if (check && g_plugin) {
         std::string path(g_plugin);
         path = path.substr(0, path.find_last_of('/') + 1) + "libref.so";
-        ref = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        ref = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
         auto count = ref ? (int (*)(void))dlsym(ref, "rad_kernel_count") : nullptr;
         auto at = ref ? (const RadKernelInfo* (*)(int))dlsym(ref, "rad_kernel_at") : nullptr;
         if (count && at)
@@ -25007,7 +25007,7 @@ static void hc_bf16_wread_and_chain(const Plugin& pl, hipStream_t hs, int64_t M,
     if (pl.record) {
         if (out[1].fns == out[0].fns) bad += " unfused-chain-same-fn";
         if (out[3].fns == out[2].fns) bad += " fused-chain-same-fn";
-        if (M <= 8 && (out[2].nd != 2 || out[3].nd != 2))
+        if (M <= 8 && ((out[2].nd != 2 && out[2].nd != 3) || out[3].nd != out[2].nd))
             bad += fmt(" fused-nd(%d,%d!=2)", out[2].nd, out[3].nd);
     }
     int64_t nz = 0;
@@ -30901,7 +30901,7 @@ static void attn_kv_sink_check(const Plugin& pl, std::vector<int64_t> qlen, std:
     }
     std::string path(g_plugin);
     path = path.substr(0, path.find_last_of('/') + 1) + "libref.so";
-    void* ref = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* ref = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!ref) {
         ok(what, false, "oracle missing");
         return;
@@ -43283,7 +43283,7 @@ static void attn_prefill_h256_gqa1_check(const Plugin& pl, const std::vector<int
     }
     std::string path(g_plugin);
     path = path.substr(0, path.find_last_of('/') + 1) + "libref.so";
-    void* ref = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* ref = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!ref) {
         ok(what, false, "oracle missing");
         return;

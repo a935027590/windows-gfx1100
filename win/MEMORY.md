@@ -23,6 +23,10 @@ Windows 11.
   limit, with a 2 GiB margin, for that reason. After a 719, stop using the cards, save your work and
   reboot.
 - **`BRILLIANCE_PIN_LIMIT_GIB` can only lower the limit.** A larger value is clamped with a warning.
+- **A limit of 0 means nothing can be pinned.** With many cards visible on a machine with little RAM, the
+  budget over the cards can leave nothing above the margin. The server then says so at start and refuses
+  a pinned pool, by name, before it loads the weights: use `host-pool-mib: 0` or hide the cards it
+  doesn't use.
 - **The 6 GiB is Windows' "Available" RAM** after everything is loaded (Windows, your apps, the
   server). Pinned memory never counts as available. The engine refuses a plan whose projected peak
   would leave less, before it pins anything (`--host-headroom-mib` can only raise the floor).
@@ -99,6 +103,23 @@ in tiers 1 and 2. Two levers matter most:
 - **Older drivers:** the PRO driver and Adrenalin 26.5.1-26.9.1 moved an idle card's VRAM into
   system RAM about 10 s after its last work (ROCm/TheRock#7221). Adrenalin 26.9.2 and later fixed
   that, which is why Brilliance asks for a current Adrenalin. It is unrelated to the pin limit.
+
+### Reading a host memory refusal
+
+The planner, process-per-card advisor, Fleet and the live pin check use one Windows budget.
+Zero means no room. A missing reading is not proof of room. A live pin without a shared-memory
+budget logs a warning and still checks Available and any applicable limits. The plan counts the
+pinned staging a step needs (and a media model's host copies) before the pools and checkpoints,
+once for the largest card in the process rather than once per card.
+
+- `proc-cap` or `pin-override`: lower `host-pool-mib` or hide unused cards. An override can only
+  reduce the process cap. `job-limit` means the ranks together exceed their pin allowance.
+- `host-floor` or `physical-now`: free RAM or shrink the load. The former protects the planning
+  floor (at least 6 GiB; Fleet keeps 8 GiB); the latter checks physical RAM again at pin time.
+- `commit`: check system commit headroom. `job-object`: check the memory limit of the program
+  that started the server. An unavailable private-commit reading is not an out-of-memory result.
+- `unknown-ram` or `unknown-budget`: Windows did not supply enough information to confirm a fit.
+  Check memory reporting. For `no-devices`, check the selected buses and which GPUs are visible.
 
 ## 4. One process a card
 

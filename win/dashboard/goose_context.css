@@ -101,3 +101,12 @@ details[open] > summary.xray-segment span:first-child::before {
 .context-failed {
   color: var(--red-dark);
 }
+
+.context-size-note {
+  margin: 0 0 0.4rem;
+}
+
+.context-size-note button {
+  margin-left: 0.25rem;
+  padding: 0.15rem 0.6rem;
+}

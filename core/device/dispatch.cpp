@@ -7,6 +7,9 @@
  * with ROCm headers and no /dev/kfd); the chosen backend is logged at Info.
  */
 #include "device.h"
+#if defined(_WIN32)
+#include "device/pin_snapshot.h"
+#endif
 #include "aql.h"
 #include "directio.h"
 #include "../rad_internal.h"
@@ -147,6 +150,17 @@ static inline const DeviceBackend* dev() {
 
 bool        device_is_host()      { return std::strcmp(dev()->name, "host") == 0; }
 const char* device_backend_name() { return dev()->name; }
+
+#if defined(_WIN32)
+hb::Snapshot device_pin_snapshot() {
+#if defined(RAD_HAVE_HIP) && RAD_HAVE_HIP
+    if (std::strcmp(device_backend_name(), "hipnative") == 0) return hipnative_pin_snapshot();
+#endif
+    hb::Snapshot machine;
+    machine.shared_budget = hb::Bytes::unbounded();
+    return machine;
+}
+#endif
 
 }  /* namespace rad */
 

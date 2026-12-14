@@ -875,18 +875,17 @@ if ($ApiKey) {
 # What settings.json gave (SETTINGS above) is named as its source in radiance's startup report.
 foreach ($n in $settingsFrom.Keys) { $serverFrom[$n] = $settingsFrom[$n] }
 if ($settingsHfCache) { $serverEnv['BRILLIANCE_HF_CACHE'] = $settingsHfCache; $serverFrom['BRILLIANCE_HF_CACHE'] = 'settings.json model_dir' }
+$helperDir = Split-Path -Parent $settingsLib
+. (Join-Path $helperDir 'activation.ps1')
+$catalogPath = if ((Split-Path -Leaf $helperDir) -eq 'brilliance') { Join-Path $helperDir 'package.tsv' }
+               else { Join-Path $PSScriptRoot 'cmake\package.tsv' }
+$catalog = Import-Csv -LiteralPath $catalogPath -Delimiter "`t" -Encoding UTF8
+$selection = Select-BrlActivation $lines $catalog ([bool]$Cpu)
 if ($Cpu) {
   $serverEnv['BRILLIANCE_DEVICE'] = 'host'
   $serverEnv['BRILLIANCE_SERVER_KERNELS'] = 'libavx,libref'
   $serverEnv['BRILLIANCE_MODEL_SPECULATION'] = 'off'
-  # The CPU kernels, where radiance looks for them: RADIANCE_HOME, the package's share\radiance, or
-  # the build tree's radiance_home. Not found at all (a stand-in radiance), radiance says so itself.
-  $homes = @($env:RADIANCE_HOME, (Join-Path $bin '..\share\radiance'), (Join-Path $bin '..\radiance_home')) | Where-Object { $_ }
-  $kdir = $homes | ForEach-Object { Join-Path $_ 'kernels' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-  if ($kdir) {
-    $missing = @('libavx.dll', 'libref.dll' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $kdir $_)) })
-    if ($missing.Count) { throw "-Cpu serves with the CPU kernels, and $kdir has no $($missing -join ' or ')" }
-  }
+  Assert-BrlCpuKernels $selection.Stock $bin $env:RADIANCE_HOME
 }
 if ($ModelName) { $serverEnv['BRILLIANCE_MODEL_NAME'] = $ModelName }
 if ($Model) {
@@ -895,85 +894,10 @@ if ($Model) {
   $serverEnv['BRILLIANCE_MODEL_PATH'] = $m
 }
 
-# ---- the Looper (docs\LOOP.md): a profile that sets any looper-* plugin option is served with the
-# Looper's plugin home (share\radiance-looper in a package, radiance_home_looper in a build tree)
-# ahead of the stock one, so its qwen4exp_fp8 shadows the stock plugin and loopk is found. Every
-# model of the process then gets the Looper's build: the Looper build refuses a Qwen4 model that does
-# not set looper-mode, so a profile mixing a looper model with a stock one fails at load rather than
-# serving the stock model with the other plugin. A profile without looper options is untouched.
-$looperProfile = @($lines | Where-Object { $_ -match '^\s*looper-(mode|adapter|passes)\s*:' }).Count -gt 0
-if ($looperProfile) {
-  $looperHome = @((Join-Path $bin '..\share\radiance-looper'), (Join-Path $bin '..\radiance_home_looper')) |
-    Where-Object { Test-Path -LiteralPath (Join-Path $_ 'architectures\qwen4exp_fp8.dll') } | Select-Object -First 1
-  if (-not $looperHome) {
-    throw "profile $Profile sets looper options, and this Brilliance has no Looper plugin home (share\radiance-looper beside bin\, with architectures\qwen4exp_fp8.dll); see docs\LOOP.md"
-  }
-  $looperHome = (Resolve-Path -LiteralPath $looperHome).Path
-  $stockHome = if ($env:RADIANCE_HOME) { $env:RADIANCE_HOME } else {
-    @((Join-Path $bin '..\share\brilliance'), (Join-Path $bin '..\radiance_home'), (Join-Path $bin '..\share\radiance')) |
-      Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1 |
-      ForEach-Object { (Resolve-Path -LiteralPath $_).Path }
-  }
-  $parts = @($looperHome) + @("$stockHome" -split ';' | Where-Object { $_ -and $_ -ne $looperHome })
-  $serverEnv['RADIANCE_HOME'] = $parts -join ';'
-  $serverFrom['RADIANCE_HOME'] = 'the profile''s looper options (docs\LOOP.md)'
-}
-
-# ---- ERNIE-5.5's kernel library (plugin\ernie55, RadianceErnie55's libr4d_ernie55) lives in a plugin
-# home of its own (share\radiance-ernie55 in a package, radiance_home_ernie55 in a build tree), so a
-# model that names no kernels: list never loads it. A profile whose kernels: list names it is served
-# with that home ahead of the others on the search path; any other profile is untouched.
-$ernie55Profile = @($lines | Where-Object { $_ -match '^\s*kernels\s*:[^#]*\blibr4d_ernie55\b' }).Count -gt 0
-$ernieHome = $null
-if ($ernie55Profile) {
-  $ernieHome = @((Join-Path $bin '..\share\radiance-ernie55'), (Join-Path $bin '..\radiance_home_ernie55')) |
-    Where-Object { Test-Path -LiteralPath (Join-Path $_ 'kernels\libr4d_ernie55.dll') } | Select-Object -First 1
-  # -Cpu serves with the CPU kernels (above), which need no card library. -WhatIf and -Check only report
-  # (a CPU-only build, for one, has no ERNIE home); a start stops here.
-  if (-not $ernieHome -and -not $Cpu) {
-    $why = "profile $Profile names libr4d_ernie55 in kernels:, and this Brilliance has no ERNIE-5.5 plugin home (share\radiance-ernie55 beside bin\, with kernels\libr4d_ernie55.dll)"
-    if ($WhatIf -or $Check) { Write-Warning "$why; a start would stop here" } else { throw $why }
-  }
-}
-if ($ernieHome) {
-  $ernieHome = (Resolve-Path -LiteralPath $ernieHome).Path
-  $restHome = if ($serverEnv.Contains('RADIANCE_HOME')) { $serverEnv['RADIANCE_HOME'] } elseif ($env:RADIANCE_HOME) { $env:RADIANCE_HOME } else {
-    @((Join-Path $bin '..\share\brilliance'), (Join-Path $bin '..\radiance_home'), (Join-Path $bin '..\share\radiance')) |
-      Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1 |
-      ForEach-Object { (Resolve-Path -LiteralPath $_).Path }
-  }
-  $parts = @($ernieHome) + @("$restHome" -split ';' | Where-Object { $_ -and $_ -ne $ernieHome })
-  $serverEnv['RADIANCE_HOME'] = $parts -join ';'
-  $serverFrom['RADIANCE_HOME'] = 'the profile''s kernels: list names libr4d_ernie55 (plugin\ernie55)'
-}
-
-# ---- the kernel plugins the profile names (win\PLUGINS.md). radiance only warns when a server.kernels:
-# name matches no library on the search path and loads on without it, so the load fails later on an op
-# nothing serves. A start stops here instead, naming the plugin: a package unzipped in part, or a DLL
-# removed by security software. -WhatIf and -Check report it. -Cpu chose its own list (above). Names
-# compare as the engine compares them (core\plugin\loader.cpp, stem_of): the file's stem without lib.
-$pluginHomes = @(
-  if ($serverEnv['RADIANCE_HOME']) { "$($serverEnv['RADIANCE_HOME'])" -split ';' }
-  elseif ($env:RADIANCE_HOME) { "$env:RADIANCE_HOME" -split ';' }
-  else { @((Join-Path $bin '..\share\brilliance'), (Join-Path $bin '..\radiance_home'), (Join-Path $bin '..\share\radiance')) |
-           Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1 }
-) | Where-Object { $_ }
-# [IO.Path]::Combine, not Join-Path: a caller's home may sit on a drive that does not exist here.
-$kernelDirs = @($pluginHomes | ForEach-Object { [IO.Path]::Combine($_, 'kernels') } | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
-# Only a search path whose every home is here is judged: a home that is not (a caller's RADIANCE_HOME on
-# another drive) may hold the plugin, and radiance reports what it finds there itself.
-$homesKnown = $pluginHomes.Count -and -not @($pluginHomes | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Container) }).Count
-$kernelLine = @($lines | Where-Object { $_ -match '^  kernels\s*:\s*([^#]+)' } | Select-Object -First 1)
-if (-not $Cpu -and $kernelLine.Count -and $kernelDirs.Count -and $homesKnown) {
-  [void]($kernelLine[0] -match '^  kernels\s*:\s*([^#]+)')
-  $stemOf = { param($n) $n = [IO.Path]::GetFileName($n.Trim()) -replace '(?i)\.(dll|so)$', ''; if ($n.Length -gt 3 -and $n.StartsWith('lib')) { $n.Substring(3) } else { $n } }
-  $have = @{}
-  foreach ($d in $kernelDirs) { foreach ($f in Get-ChildItem -LiteralPath $d -Filter '*.dll' -File) { $have[(& $stemOf $f.Name).ToLowerInvariant()] = $f.FullName } }
-  foreach ($name in @($Matches[1] -split ',' | ForEach-Object { $_.Trim().Trim('"', "'") } | Where-Object { $_ })) {
-    if ($have.ContainsKey((& $stemOf $name).ToLowerInvariant())) { continue }
-    $why = "profile $Profile needs the kernel plugin $name ($name.dll in its kernels: list), which is not in this Brilliance's plugin homes ($($kernelDirs -join '; ')). Extract the whole Brilliance ZIP again into a new folder; security software may have removed the file"
-    if ($WhatIf -or $Check) { Write-Warning "$why; a start would stop here" } else { throw $why }
-  }
+$activation = Resolve-BrlActivation $selection $bin $env:RADIANCE_HOME $Profile ($WhatIf -or $Check)
+if ($activation.Reason) {
+  $serverEnv['RADIANCE_HOME'] = $activation.Homes -join ';'
+  $serverFrom['RADIANCE_HOME'] = $activation.Reason
 }
 # A RADIANCE_HOME left in the environment (another Radiance, an older build) replaces this package's own
 # plugin home for every profile, and nothing else would say so.
@@ -1403,6 +1327,7 @@ function Invoke-Fetch {
     throw "-Fetch: the profile $profileLeaf has no '# brilliance-fetch: <owner/repo> <revision> [<file>]' line saying what to fetch. Fetch it yourself (libexec\brilliance\hfget.ps1) and pass -Model <the file>"
   }
   if ($marks.Count -gt 1) { throw "-Fetch: the profile $profileLeaf has $($marks.Count) brilliance-fetch lines; it takes one" }
+  if ($marks[0] -cmatch '\s\[archived\]\s*$') { throw '-Fetch: Not downloadable: the source repository is archived. Use a local copy.' }
   $spec = Get-FetchSpec $marks[0] 'brilliance-fetch' '-Fetch'
   # A container this release does not serve is refused before any transfer.
   foreach ($what in @($(if ($spec.File) { "$($spec.Repo)/$($spec.File)" }), $spec.Repo)) {

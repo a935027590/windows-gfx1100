@@ -1399,6 +1399,9 @@ enum class St : uint8_t {
     OpenCoTail,   /* the whitespace that ends call_open, after its core */
     OpenWs,       /* after call_open: whitespace */
     OpenPrefix,   /* name_prefix, after call_open */
+    EnvelopeWs,
+    Envelope,
+    EnvelopeEnd,
     OpenName,     /* the function name, to the core of name_suffix (or, without one, to the
                      first argument or the call's end) */
     OpenTail,     /* the whitespace that ends name_suffix */
@@ -1958,7 +1961,8 @@ struct ReplyStream::Impl {
         loose = false;
         wrapped = !F.f.call_open.empty();
         if (!P.calls) { fail_attempt(); return; }
-        st = F.f.call_open.empty() ? St::OpenName : St::OpenWs;
+        if (F.f.json_envelope_only()) st = St::EnvelopeWs;
+        else st = F.f.call_open.empty() ? St::OpenName : St::OpenWs;
     }
 
     /* An opener matched in content. In a wrapped format the first is call_open's core, whose
@@ -1974,7 +1978,7 @@ struct ReplyStream::Impl {
         if (F.f.call_open.empty()) {
             loose = false;
             wrapped = false;
-            st = St::OpenName;
+            st = F.f.json_envelope_only() ? St::EnvelopeWs : St::OpenName;
         } else if (which == 0) {
             loose = false;
             wrapped = true;
@@ -2007,14 +2011,16 @@ struct ReplyStream::Impl {
         /* The grammar committed to a call at its own opener, so a call that does not follow
          * leaves it; a loose opener that turns out to be text is text, within it. */
         if (!loose) lenient();
+        const bool envelope = st == St::EnvelopeWs || st == St::Envelope || st == St::EnvelopeEnd;
         loose = false;
         st = origin;
         ds = 0;
         hold.clear();
         lhold.clear();
-        if (origin == St::Think) think_out(att.data(), 1);
-        else text_out(att.data(), 1);
-        read_again(std::string_view(att).substr(1));
+        const size_t literal = envelope ? att.size() : 1;
+        if (origin == St::Think) think_out(att.data(), literal);
+        else text_out(att.data(), literal);
+        if (!envelope) read_again(std::string_view(att).substr(1));
         att.clear();
     }
 
@@ -2024,8 +2030,8 @@ struct ReplyStream::Impl {
         if (!P.opt.parallel_tool_calls && calls > 0) lenient();
         if (cur >= 0) publish(cur, false);
         if (cur == 2) publish(2, true);
-        const std::string_view nm = trim_trailing_ws(std::string_view(name).substr(
-            0, name.size() - F.ns_core.size()));
+        const std::string_view nm = F.f.json_envelope_only() ? std::string_view(name) :
+            trim_trailing_ws(std::string_view(name).substr(0, name.size() - F.ns_core.size()));
         ReplyCall c;
         c.name.assign(nm);
         c.at = fr_raw(att_at >= P.tail.size() ? att_at - P.tail.size() : 0);
@@ -2947,6 +2953,50 @@ struct ReplyStream::Impl {
             return p + 1;
         }
 
+        case St::EnvelopeWs:
+            if (is_ws((unsigned char)*p)) { att.push_back(*p); return p + 1; }
+            js.reset(COMMON_SCHEMA_TYPE_OBJECT);
+            st = St::Envelope;
+            return p;
+
+        case St::Envelope: {
+            const auto result = js.push((unsigned char)*p);
+            if (result == JsonScan::Done) {
+                tag_end = att.size();
+                lpos = 0;
+                st = St::EnvelopeEnd;
+                return p;
+            }
+            att.push_back(*p);
+            if (result == JsonScan::Fail) fail_attempt();
+            return p + 1;
+        }
+
+        case St::EnvelopeEnd: {
+            att.push_back(*p);
+            if (*p != F.end_core[lpos]) { fail_attempt(); return p + 1; }
+            if (++lpos != F.end_core.size()) return p + 1;
+            const size_t start = F.f.name_prefix.size();
+            const Json call = Json::parse_container(std::string_view(att).substr(start, tag_end - start));
+            const auto& key = F.f.object_args_key;
+            const bool has_args = call.is_object() && call.contains(key);
+            if (!call.is_object() || !call.contains("name") || !call.at("name").is_string() ||
+                call.at("name") == "" || call.size() != (has_args ? 2u : 1u) ||
+                (has_args && !call.at(key).is_object())) {
+                fail_attempt();
+                return p + 1;
+            }
+            name = call.at("name").get<std::string>();
+            const auto found = P.by_name.find(name);
+            tool = found == P.by_name.end() ? -1 : (int)found->second;
+            begin_call(has_args && call.begin().key() == "name");
+            const std::string args = has_args ? call.at(key).dump() : "{}";
+            obj_out(std::string_view(args).substr(1));
+            ostack.clear();
+            end_core_done();
+            return p + 1;
+        }
+
         case St::OpenName: {
             const char c = *p;
             att.push_back(c);
@@ -3696,7 +3746,7 @@ struct ReplyStream::Impl {
 
     void frame_init() {
         const std::string& h = F.f.message_open;
-        fr_env = P.calls && F.f.args_envelope();
+        fr_env = P.calls && F.f.args_envelope() && !F.f.json_envelope_only();
         fr_on = !h.empty() || fr_env;
         if (!h.empty()) fr_lead[(unsigned char)h[0]] = true;
         if (fr_env) fr_lead[(unsigned char)F.f.name_suffix[0]] = true;
@@ -4158,7 +4208,8 @@ struct ReplyStream::Impl {
             lhold.clear();
             rerun();
         }
-        while (in_loose_attempt()) {
+        while (in_loose_attempt() || st == St::EnvelopeWs || st == St::Envelope ||
+               st == St::EnvelopeEnd) {
             fail_attempt();
             rerun();
         }

@@ -1507,6 +1507,53 @@ TEST(gbnf_rule_copies_share_one_plan) {
     CHECK_EQ(dense[0], dense[1]);
 }
 
+/* Brilliance (issue #26): the mask plan's byte limit is the server's --grammar-mask-limit, upstream's
+ * fixed 64 MiB by default, clamped to [64, kGbnfMaskLimitMaxMiB]. */
+TEST(gbnf_the_mask_limit_setting_is_clamped_to_its_range) {
+    const int was = gbnf_mask_limit_mib();
+    CHECK_EQ(was, kGbnfMaskLimitDefaultMiB);
+    gbnf_set_mask_limit_mib(160);
+    CHECK_EQ(gbnf_mask_limit_mib(), 160);
+    gbnf_set_mask_limit_mib(1);
+    CHECK_EQ(gbnf_mask_limit_mib(), kGbnfMaskLimitDefaultMiB);
+    gbnf_set_mask_limit_mib(1 << 20);
+    CHECK_EQ(gbnf_mask_limit_mib(), kGbnfMaskLimitMaxMiB);
+    gbnf_set_mask_limit_mib(was);
+    CHECK_EQ(gbnf_mask_limit_mib(), was);
+}
+
+/* The limit is process-wide and each engine's bring-up raises it (a fleet's largest applies). The
+ * raise is one atomic maximum: bring-ups that overlap, in any order, leave the largest value; a
+ * smaller raise never lowers it (the architecture review, 2026-12-13: a read followed by a store
+ * could let the smaller one land last). */
+TEST(gbnf_the_mask_limit_raise_is_an_atomic_maximum) {
+    const int was = gbnf_mask_limit_mib();
+    CHECK_EQ(gbnf_raise_mask_limit_mib(96), 96);
+    CHECK_EQ(gbnf_raise_mask_limit_mib(80), 96);         /* never lowers */
+    CHECK_EQ(gbnf_mask_limit_mib(), 96);
+    CHECK_EQ(gbnf_raise_mask_limit_mib(1 << 20), kGbnfMaskLimitMaxMiB);   /* clamped */
+    gbnf_set_mask_limit_mib(kGbnfMaskLimitDefaultMiB);
+    CHECK_EQ(gbnf_raise_mask_limit_mib(1), kGbnfMaskLimitDefaultMiB);
+    for (int round = 0; round < 50; ++round) {
+        gbnf_set_mask_limit_mib(kGbnfMaskLimitDefaultMiB);
+        std::atomic<int> go{ 0 };
+        std::vector<std::thread> ts;
+        /* Eight bring-ups, each with its own limit; 64 + 8 * 24 = 256 is the largest. */
+        for (int t = 1; t <= 8; ++t)
+            ts.emplace_back([&go, t, round] {
+                while (!go.load(std::memory_order_acquire)) {}
+                const int mine = kGbnfMaskLimitDefaultMiB + ((t + round) % 8 + 1) * 24;
+                const int after = gbnf_raise_mask_limit_mib(mine);
+                CHECK(after >= mine);
+            });
+        go.store(1, std::memory_order_release);
+        for (std::thread& t : ts) t.join();
+        CHECK_EQ(gbnf_mask_limit_mib(), kGbnfMaskLimitDefaultMiB + 8 * 24);
+    }
+    gbnf_set_mask_limit_mib(was);
+    CHECK_EQ(gbnf_mask_limit_mib(), was);
+}
+
 /* A grammar whose mask needs unbounded context is refused at compile time, by name. Here each
  * recursion level leaves an optional space below it, so the spaces a token may start with depend
  * on parse depth and no bounded stack suffix decides the mask. The engine names the rule it cannot

@@ -1,5 +1,8 @@
 /* advise.cpp -- see advise.h. */
 #include "ppc/advise.h"
+#if defined(_WIN32)
+#include "os/host_budget.h"
+#endif
 #include "ppc/job.h"
 #include "ppc/supervise.h"
 #include "rad_core.h"
@@ -146,7 +149,7 @@ AdviseOut advise_profile(const AdviseIn& in) {
     auto& L = o.lines;
     const int world = std::max(in.world, 1);
     L.push_back("advise: " + in.profile + ", tp " + std::to_string(in.world) + "; Available RAM " +
-                gib_text(in.avail) + ", floor " + gib_text(in.floor));
+                gib_text(in.avail) + ", floor " + gib_text(in.floor) + "; " + kVisibility);
 
     /* One process. */
     int64_t one_unpinned = -1, one_max_off = -1;
@@ -158,7 +161,7 @@ AdviseOut advise_profile(const AdviseIn& in) {
         L.push_back(std::string("one process: ") + (f.admitted ? "admitted" : "refused") +
                     (f.refusal.empty() ? std::string() : " (" + f.refusal + ")") + "; its pools pin " +
                     gib_text(f.pins) + (f.prefix_tier > 0 ? " + the prefix tier " + gib_text(f.prefix_tier) : std::string()) +
-                    " of the " + gib_text(in.one_cap > 0 ? in.one_cap : f.proc_cap) + " a process seeing " +
+                    " of the " + gib_text(in.one_cap >= 0 ? in.one_cap : f.proc_cap) + " a process seeing " +
                     std::to_string(in.world) + " cards may pin");
         int64_t un = 0, mx = 0;
         bool all = !f.ranks.empty();
@@ -217,7 +220,7 @@ AdviseOut advise_profile(const AdviseIn& in) {
             o.est_pins = job->job_pins;
             o.est_peak = job->job_peak;
             L.push_back("  the job pins " + gib_text(job->job_pins) + " of the " +
-                        (in.job_limit > 0 ? gib_text(in.job_limit) + " job limit (" + in.job_limit_source + ")"
+                        (in.job_limit >= 0 ? gib_text(in.job_limit) + " job limit (" + in.job_limit_source + ")"
                                           : std::string("unbounded job limit")) +
                         "; host peak " + gib_text(job->job_peak) + " leaves " + gib_text(job->job_left) +
                         " of Available RAM, the floor " + gib_text(in.floor) +
@@ -274,9 +277,19 @@ AdviseOut advise_profile(const AdviseIn& in) {
         o.est_pins = o.suggest_pool_mib * MiB;
         o.est_peak = o.est_pins + kLeaderMisc + (int64_t)(world - 1) * kFollowerMisc;
         std::string no;
-        if (in.card_cap > 0 && rank_mib * MiB > in.card_cap) no = "a rank's pool past what a rank process may pin (" + gib_text(in.card_cap) + ")";
-        else if (in.job_limit > 0 && o.est_pins > in.job_limit) no = "the job's pins past the job limit (" + gib_text(in.job_limit) + ")";
+#if defined(_WIN32)
+        if (in.card_cap < 0) no = "a rank's pin cap could not be read";
+        else if (!hb::fits(hb::reading(in.card_cap), 0, 0, rank_mib * MiB))
+            no = "a rank's pool past what a rank process may pin (" + gib_text(in.card_cap) + ")";
+        else if (!hb::fits(hb::from_pin_limit(in.job_limit), 0, 0, o.est_pins))
+            no = "the job's pins past the job limit (" + gib_text(in.job_limit) + ")";
+        else if (!hb::fits(hb::reading(in.avail), in.floor, 0, o.est_peak))
+            no = "the job's host peak cannot be shown to fit above the floor";
+#else
+        if (in.card_cap >= 0 && rank_mib * MiB > in.card_cap) no = "a rank's pool past what a rank process may pin (" + gib_text(in.card_cap) + ")";
+        else if (in.job_limit >= 0 && o.est_pins > in.job_limit) no = "the job's pins past the job limit (" + gib_text(in.job_limit) + ")";
         else if (in.avail >= 0 && o.est_peak > in.avail - in.floor) no = "the job's host peak past Available less the floor";
+#endif
         L.push_back("process per card (estimated from the one-process plan): host-pool-mib " +
                     std::to_string((long long)o.suggest_pool_mib) + " (" + std::to_string((long long)rank_mib) +
                     " MiB a rank), expert-ram-mib: 0, weights-disk-tier: false; the job would pin " +
@@ -336,12 +349,17 @@ int advise_main(const std::string& dir, const Config& cfg, const std::string& co
     in.avail = m.ram_avail;
     in.floor = ram_floor(std::getenv(kEnvRamFloor));
     const Advice a = advise(m, in.floor, -1);
-    in.one_cap = one_process_cap(a.budget, cfg.tp);
-    in.card_cap = one_process_cap(a.budget, 1);
+    /* The caps exactly as each process's runtime will set them (core/device/pin_cap.h,
+     * process_pin_limit: WDDM's rule when no adapter states a budget, BRILLIANCE_PIN_LIMIT_GIB's
+     * lowering); 0 is no room. The architecture review (2026-12-13) found the advisor computing
+     * them its own way. */
+    const char* proc_env = std::getenv("BRILLIANCE_PIN_LIMIT_GIB");
+    in.one_cap = one_process_cap(a.budget, cfg.tp, m.ram_total, proc_env);
+    in.card_cap = one_process_cap(a.budget, 1, m.ram_total, proc_env);
     PinLimitIn pi;
     pi.yaml_gib = cfg.ppc_pin_limit_gib;
     pi.env = std::getenv(kEnvPinLimit);
-    pi.sum_caps = in.card_cap > 0 ? in.card_cap * cfg.tp : -1;
+    pi.sum_caps = in.card_cap >= 0 ? in.card_cap * cfg.tp : -1;
     pi.avail = in.avail;
     pi.floor = in.floor;
     pi.pageable = kLeaderMisc + (int64_t)std::max(cfg.tp - 1, 0) * kFollowerMisc;

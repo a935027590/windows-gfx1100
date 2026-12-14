@@ -32,6 +32,7 @@ from goose_context import register as register_goose_context
 from goose_models import LOCAL_PROVIDER, PROVIDER_COMPLETIONS, PROVIDER_ROOT, ModelRoutes, Selection, validate_transition
 from goose_tools import register as register_goose_tools
 from goose_conversation import register as register_goose_conversation
+from goose_extensions import AGENT_MODE, CHAT_MODE
 from goose_recipes import register_recipes
 from goose_recipe_runs import register_recipe_runs
 from goose_schedules import register_schedules
@@ -57,6 +58,11 @@ ASSETS = {"/": ("index.html", "text/html"), "/dashboard.css": ("dashboard.css", 
           "/glossary.js": ("glossary.js", "text/javascript")}
 MAX_BODY = 1024 * 1024
 MAX_PROMPT_BODY = 7 * MAX_BODY
+# After stop-server.ps1's own wait (120 s) the engine may still be draining: the app keeps waiting, with no
+# second Ctrl-Break. On close, an engine already stopping gets STOP_WAIT_S more before the close gives up.
+STILL_STOPPING = "The engine is finishing its work and freeing the cards."
+STOP_WAIT_S = 120
+STOP_POLL_S = 1
 WELCOME_DOCUMENTS = {
     "/api/readme": ("README.txt", "app/README.txt"),
     "/api/guide/agent": ("docs/AGENT-INSTRUCTIONS.md", "AGENT-INSTRUCTIONS.md"),
@@ -84,6 +90,40 @@ def user_dir(win):
     if win.parent.name == "versions" and (win / "MANIFEST.json").is_file():
         return win.parent.parent / "user"
     return win / "user"
+
+
+def portable_root(win):
+    """The folder a user deletes to remove this Brilliance package: the one holding its user/ folder."""
+    return user_dir(win).parent
+
+
+def inside_folder(path, folder):
+    """Whether `path` is `folder` or below it (case and separators as Windows compares them)."""
+    try:
+        child = os.path.normcase(os.path.abspath(path))
+        parent = os.path.normcase(os.path.abspath(folder))
+        return os.path.commonpath([child, parent]) == parent
+    except (OSError, ValueError):
+        return False
+
+
+DOWNLOAD_SPEEDS = ((100_000_000, "100 Mbit/s"), (1_000_000_000, "1 Gbit/s"))
+
+
+def download_time(size):
+    """How long `size` bytes take at common home connection speeds, as review text; None when unknown."""
+    if not isinstance(size, int) or size <= 0:
+        return None
+    parts = []
+    for bits_per_second, label in DOWNLOAD_SPEEDS:
+        minutes = size * 8 / bits_per_second / 60
+        if minutes < 60:
+            amount = f"{max(1, round(minutes))} min"
+        else:
+            hours = minutes / 60
+            amount = f"{hours:.1f} h" if hours < 10 else f"{round(hours)} h"
+        parts.append(f"about {amount} at {label}")
+    return ", ".join(parts)
 
 
 def integer(value, label, maximum):
@@ -181,6 +221,12 @@ def get_buses(raw):
     if any(n > 255 for n in numbers) or len(numbers) != len(set(numbers)):
         raise ValueError("Use distinct PCI buses between 0 and 255.")
     return ",".join(map(str, numbers))
+
+
+def build_id(identity):
+    """This build's identity for the first-start note: version and source commit, or "" when unknown."""
+    version, commit = (identity or {}).get("version"), (identity or {}).get("commit")
+    return f"{version}+{commit}" if isinstance(version, str) and version and isinstance(commit, str) and commit else ""
 
 
 def client_api_key(user, source):
@@ -349,7 +395,9 @@ class Dashboard:
     def __init__(self, options):
         self.user = getattr(options, "user_dir", None) or user_dir(WIN)
         self.desktop = getattr(options, "desktop", False)
-        self.catalog = Catalog(WIN, self.user, options.model_dir, desktop=self.desktop)
+        packaged = WIN / "bin/radiance.exe"
+        engine = options.exe or (packaged if packaged.is_file() else WIN.parent / "build-win/hip/bin/radiance.exe")
+        self.catalog = Catalog(WIN, self.user, options.model_dir, desktop=self.desktop, exe=engine)
         self.root = options.state_dir
         self.exe = options.exe
         self.engine_port = options.observe or options.engine_port
@@ -371,6 +419,14 @@ class Dashboard:
         # The engine generation that has been ready at least once, and when the current launch began.
         self.ready_generation = None
         self.launch_started = None
+        # A stop: when it began, the engine the one Ctrl-Break went to, and whether stop-server.ps1 gave up
+        # waiting (exit 3) while the engine still drains. A second Ctrl-Break would end the engine at once
+        # (the default console handler), so none is ever sent to that engine.
+        self.stop_started = None
+        self.break_sent = None
+        self.stop_waiting = False
+        # The first load of this build on this PC (Windows security checks the new files; slow once).
+        self.first_build_start = False
         self.profile_name = ""
         self.profile_model = ""
         self.profile_title = ""
@@ -557,8 +613,20 @@ class Dashboard:
             configured = item["entries"][0]["configured"].replace("\\", "/").rsplit("/", 1)[-1].casefold()
             if configured.endswith(".rad"):
                 by_file.setdefault(configured, []).append(item)
+        preferred = {name: best_profile(items, adapters, host_total) for name, items in by_file.items()}
+        for name, items in by_file.items():
+            chosen = preferred[name]
+            fit = chosen["fit"]
+            unknown_pin = fit["state"] == "unknown" and fit.get("pin_unknown")
+            if not chosen["profile"].endswith("-16g") or not (fit["state"] == "fits" or unknown_pin):
+                continue
+            siblings = [item for item in items if item["source"] == "Built-in" and not item.get("pipeline")
+                        and item.get("gpus", 1) == 1]
+            if chosen in siblings and any(item["recommended"] for item in siblings):
+                for item in siblings:
+                    item["recommended"] = item is chosen
         for model in data["local_models"]:
-            chosen = best_profile(by_file.get(model["name"].casefold(), []), adapters, host_total)
+            chosen = preferred.get(model["name"].casefold())
             model["profile"] = chosen["profile"] if chosen else None
         data["load_settings"] = self.data.load_settings()
         return data
@@ -661,7 +729,7 @@ class Dashboard:
         if self.exe:
             args += ["-Exe", str(self.exe)]
         with (run / "launcher.log").open("wb") as log:
-            launcher = subprocess.Popen(self.powershell(WIN / "serve.ps1", args), cwd=WIN,
+            launcher = subprocess.Popen(self.serve_command(args), cwd=WIN,
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                         env=self.child_environment(), creationflags=subprocess.CREATE_NO_WINDOW)
             try:
@@ -708,13 +776,24 @@ class Dashboard:
         companions_only = bool(info["entries"][0]["detected"] and not info.get("community") and missing)
         files = (missing if companions_only else
                  [entry for entry in info["downloads"] if drafting != "off" or entry["kind"] != "draft"])
+        for entry in files:
+            if entry.get("unavailable"):
+                raise ValueError(entry["unavailable"])
         proof = json.dumps([name, source, destination, files, buses, context, parallel, drafting, requested_port,
                             api_enabled, api_source])
         review = {"destination": destination, "free_bytes": free, "files": files, "companions_only": companions_only,
                   "model_gib": None if companions_only else info["download_gib"], "community": info.get("community"),
+                  # The desktop default (user/models) is inside the portable folder: deleting it deletes the models.
+                  "inside_package": inside_folder(path, portable_root(WIN)),
                   "confirmation": hmac.digest(self.review_key, proof.encode(), "sha256").hex()}
         if resolve_sizes:
             review.update(self.download_sizes(files, path))
+            # The time a whole download takes: the fetcher's sizes, else the catalog's estimate for the model.
+            size = review["known_bytes"] if not review["unknown_sources"] else None
+            if size is None and review["model_gib"] is not None and review["unknown_sources"] == 1 and any(
+                    f["kind"] == "model" and f["bytes"] is None for f in review["files"]):
+                size = review["known_bytes"] + int(review["model_gib"] * 1024 ** 3)
+            review["download_time"] = download_time(size)
         return review
 
     def download_sizes(self, sources, destination):
@@ -781,7 +860,7 @@ class Dashboard:
             if self.exe:
                 args += ["-Exe", str(self.exe)]
             try:
-                checked = subprocess.run(self.powershell(WIN / "serve.ps1", args), cwd=WIN,
+                checked = subprocess.run(self.serve_command(args), cwd=WIN,
                                          stdin=subprocess.DEVNULL, capture_output=True, timeout=25,
                                          env=self.child_environment(), creationflags=subprocess.CREATE_NO_WINDOW)
             except subprocess.TimeoutExpired as error:
@@ -881,6 +960,7 @@ class Dashboard:
             self.api_enabled = api_enabled
             self.stage = "downloading" if fetch else "launching"
             self.launch_started = time.monotonic()
+            self.first_build_start = self.data.first_start_of_build(build_id(self.updates.identity))
             self.message = "Downloading the model files, then starting the model." if fetch else "Starting the model."
             self.download = DownloadRun(run) if fetch else None
             self.worker = threading.Thread(target=self.launch, args=(args, launcher_log, self.download))
@@ -901,6 +981,9 @@ class Dashboard:
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         return [str(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                 "-File", str(script), *args]
+
+    def serve_command(self, args):
+        return self.powershell(WIN / "serve.ps1", args)
 
     def child_environment(self):
         env = os.environ.copy()
@@ -927,7 +1010,7 @@ class Dashboard:
             if download:
                 env.update(BRILLIANCE_FETCH_STATE=str(download.progress), BRILLIANCE_FETCH_GATE=str(download.gate))
             with log.open("wb") as stream:
-                launched = subprocess.run(self.powershell(WIN / "serve.ps1", args), cwd=WIN,
+                launched = subprocess.run(self.serve_command(args), cwd=WIN,
                                           stdin=subprocess.DEVNULL, stdout=stream, stderr=stream,
                                           env=env,
                                           creationflags=subprocess.CREATE_NO_WINDOW)
@@ -980,6 +1063,8 @@ class Dashboard:
             if not self.process or self.stage == "stopping":
                 raise ValueError("There is no running dashboard-managed model to stop.")
             self.stage = "stopping"
+            self.stop_started = time.monotonic()
+            self.stop_waiting = False
             self.advance_engine_generation()
             self.invalidate_local_chat()
             self.message = "Stopping the model after active requests finish."
@@ -1009,34 +1094,74 @@ class Dashboard:
             raise ValueError("The browser did not open. Use the loopback monitor address shown in Desktop.")
         return {"ok": True}
 
-    def drain(self, process):
+    def drain(self, process, closing=False):
+        """Stop the engine with one Ctrl-Break (stop-server.ps1) and wait for it to exit.
+
+        stop-server.ps1 exits 3 when the engine is still running after its wait: the Ctrl-Break was sent
+        and the engine is still draining. The stage then stays "stopping" and this keeps waiting, with no
+        second Ctrl-Break (the default handler would end the engine in the middle of its teardown) and no
+        force option. Stop can be retried only when no Ctrl-Break reached the engine. On close
+        (`closing`), an engine that already had its Ctrl-Break gets another STOP_WAIT_S to exit, not a
+        second Ctrl-Break.
+        """
         error = ""
-        try:
-            args = ["-ProcessId", str(process.pid)]
-            if self.exe:
-                args += ["-Exe", str(self.exe)]
-            result = subprocess.run(self.powershell(WIN / "tools/stop-server.ps1", args), cwd=WIN,
-                                    stdin=subprocess.DEVNULL, capture_output=True,
-                                    creationflags=subprocess.CREATE_NO_WINDOW)
-            if result.returncode:
-                error = "The server did not stop. See the server log. You can retry Stop."
-                if self.logs:
-                    with self.logs[0].open("ab") as log:
-                        log.write(b"\n" + result.stdout + result.stderr)
-        except OSError as exc:
-            error = f"Could not stop the server: {exc}"
+        if self.break_sent is not process:
+            try:
+                args = ["-ProcessId", str(process.pid)]
+                if self.exe:
+                    args += ["-Exe", str(self.exe)]
+                result = subprocess.run(self.powershell(WIN / "tools/stop-server.ps1", args), cwd=WIN,
+                                        stdin=subprocess.DEVNULL, capture_output=True,
+                                        creationflags=subprocess.CREATE_NO_WINDOW)
+                if result.returncode in (0, 3):
+                    with self.lock:
+                        self.break_sent = process
+                if result.returncode:
+                    if result.returncode != 3:
+                        error = "The server did not stop. See the server log. You can retry Stop."
+                    if self.logs:
+                        with self.logs[0].open("ab") as log:
+                            log.write(b"\n" + result.stdout + result.stderr)
+            except OSError as exc:
+                error = f"Could not stop the server: {exc}"
+        elif closing:
+            deadline = time.monotonic() + STOP_WAIT_S
+            while process.running() and time.monotonic() < deadline:
+                time.sleep(0.25)
+        if self.break_sent is process and process.running() and not closing:
+            with self.lock:
+                if self.process is process:
+                    self.stop_waiting = True
+                    self.message = STILL_STOPPING
+            while process.running() and not self.closing:
+                time.sleep(STOP_POLL_S)
         with self.lock:
             if self.process is process:
-                if process.running():
+                if process.running() and self.break_sent is process:
+                    self.stage = "stopping"
+                    self.stop_waiting = True
+                    self.message = STILL_STOPPING
+                elif process.running():
                     self.stage = "starting"
                     self.message = error or "The server is still stopping."
                 else:
-                    process.close()
-                    self.process = None
-                    self.stage = "idle"
-                    self.message = "Model stopped."
+                    self.finish_stop(process)
+
+    def finish_stop(self, process):
+        process.close()
+        self.process = None
+        self.break_sent = None
+        self.stop_waiting = False
+        self.stop_started = None
+        self.stage = "idle"
+        self.message = "Model stopped."
 
     def refresh(self):
+        # A stop whose waiting thread has ended (a close that gave up and was then resumed) finishes here.
+        if (self.process and self.stage == "stopping" and self.break_sent is self.process
+                and not (self.worker and self.worker.is_alive()) and not self.process.running()):
+            self.finish_stop(self.process)
+            return
         if self.process and self.stage != "stopping" and not self.process.running():
             self.process.close()
             self.process = None
@@ -1096,7 +1221,8 @@ class Dashboard:
             return []
         return [kind for kind in ("image", "video", "audio") if caps.get(kind) is True]
 
-    def chat_session(self, model, workspace=None, saved=None, provider_selection=None, *, local_engine=None):
+    def chat_session(self, model, workspace=None, saved=None, provider_selection=None, *, local_engine=None,
+                     mode=CHAT_MODE):
         record = self.chat.saved(saved) if saved is not None else None
         choosing = bool(record and record.get("needs_provider") is True)
         if local_engine is not None:
@@ -1139,7 +1265,7 @@ class Dashboard:
             self.chat.bind(model, relay.key if selection.local else "", context, folder, record,
                            local=selection.local, provider=provider, vision="image" in media, media=media,
                            engine_generation=relay.generation if selection.local else None, relay=relay,
-                           if_empty=local_engine is not None)
+                           if_empty=local_engine is not None, mode=mode)
 
     def status(self):
         if self.adapters is None:
@@ -1199,6 +1325,8 @@ class Dashboard:
                 self.ready_generation = generation
             ever_ready = self.ready_generation == generation
             started = self.launch_started
+            stop_started, stop_waiting = self.stop_started, self.stop_waiting
+            first_build_start = self.first_build_start
         if stage in ("starting", "observing"):
             if ready:
                 stage = "ready"
@@ -1249,6 +1377,10 @@ class Dashboard:
                                                   else str(card.get("card")) in footprint)]
             load_progress = load_state(model.get("load_progress")) if stage == "loading" else None
             capabilities = (model_cards or {}).get(active_id, {}).get("capabilities")
+            if stage == "ready" and isinstance(capabilities, dict):
+                notice = capabilities.get("vram_fit_notice")
+                if isinstance(notice, str) and notice:
+                    message = f"{message} {notice}".strip()
             can_chat = not isinstance(capabilities, dict) or capabilities.get("chat") is True
             active = {"profile": profile, "model": active_id, "title": profile_title or active_id,
                       "requested_buses": requested_buses, "port": port,
@@ -1264,6 +1396,10 @@ class Dashboard:
                 "load_progress": load_progress,
                 "load_elapsed": (int(time.monotonic() - started) if started is not None
                                  and stage in ("downloading", "launching", "loading") else None),
+                "first_build_start": first_build_start and stage in ("downloading", "launching", "loading"),
+                "stop_elapsed": (int(time.monotonic() - stop_started) if stop_started is not None
+                                 and stage == "stopping" else None),
+                "stop_waiting": stop_waiting and stage == "stopping",
                 "cause": explain_failure(recent) if stage == "failed" else None,
                 "adapters": self.adapters,
                 "can_start": not self.closing and not self.observe and not running and not estimating and stage in ("idle", "failed"),
@@ -1309,10 +1445,13 @@ class Dashboard:
             self.refresh()
             process = self.process
             if process:
+                if self.stage != "stopping" or self.stop_started is None:
+                    self.stop_started = time.monotonic()
                 self.stage = "stopping"
-                self.message = "Stopping the model after active requests finish."
+                if self.break_sent is not process:
+                    self.message = "Stopping the model after active requests finish."
         if process:
-            self.drain(process)
+            self.drain(process, closing=True)
         with self.lock:
             if self.process:
                 print(f"The model server is still running (PID {self.process.pid}). {self.message}", file=sys.stderr)
@@ -1350,6 +1489,52 @@ class Server(ThreadingHTTPServer):
     def reopen(self):
         desktop_report("REOPEN")
         self.shutdown()
+
+
+SANDBOX_SHORT_CONTEXT = 16_384
+_logged_max_tokens = []
+
+
+def log_max_tokens(body):
+    """Record the reply cap Goose asks for (the value only) once per distinct value."""
+    value = next((body[key] for key in ("max_completion_tokens", "max_tokens") if key in body), None)
+    shown = value if isinstance(value, int) and not isinstance(value, bool) else (
+        "none" if value is None else "invalid")
+    if shown not in _logged_max_tokens:
+        _logged_max_tokens.append(shown)
+        print(f"Goose request max_tokens: {shown}", file=sys.stderr, flush=True)
+
+
+def context_overflow(raw):
+    """Turn the engine's context_length_exceeded body into plain text for the Sandbox.
+
+    The engine's phrase "maximum context length is N tokens" stays in the message, and the code stays
+    beside it, because agents (Goose included) detect an overflow by them to compact their history. No <, >
+    or &: Goose HTML-escapes the error text it shows."""
+    try:
+        error = json.loads(raw).get("error")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(error, dict) or error.get("code") != "context_length_exceeded":
+        return None
+    n_ctx = error.get("n_ctx")
+    n_prompt = error.get("n_prompt_tokens")
+    if not isinstance(n_ctx, int) or isinstance(n_ctx, bool) or n_ctx <= 0:
+        return None
+    need = f" This request needs {n_prompt:,} tokens." if isinstance(n_prompt, int) and n_prompt > 0 else ""
+    if n_ctx < SANDBOX_SHORT_CONTEXT:
+        advice = (" Sandbox chat uses about 9K tokens before your first message. Open Local Models, then Advanced,"
+                  " set Context tokens to 16,384 or more and load the model again.")
+    else:
+        advice = (" Start a new chat, or open Local Models, then Advanced, raise Context tokens and load the model"
+                  " again.")
+    message = (f"This model is loaded with {n_ctx:,} tokens of context (maximum context length is"
+               f" {n_ctx} tokens).{need}{advice}")
+    result = {"message": message, "type": "invalid_request_error", "code": "context_length_exceeded",
+              "n_ctx": n_ctx}
+    if isinstance(n_prompt, int):
+        result["n_prompt_tokens"] = n_prompt
+    return result
 
 
 def desktop_report(line):
@@ -1473,6 +1658,7 @@ class Handler(BaseHTTPRequestHandler):
         except GooseError as error:
             self.json(422, {"error": {"message": str(error)}})
             return
+        log_max_tokens(body)
         if body.get("stream") and isinstance(body.get("stream_options", {}), dict):
             body["stream_options"] = {**body.get("stream_options", {}), "include_usage": True}
         payload = json.dumps(body).encode()
@@ -1508,7 +1694,12 @@ class Handler(BaseHTTPRequestHandler):
                            for kind in ("image", "audio", "video")):
                         detail = "The model rejected a request containing media. Check the attachment format and size."
                     else:
-                        detail = session.cleaned(response.read(8_192).decode("utf-8", "replace"), 1_024)
+                        raw = response.read(8_192).decode("utf-8", "replace")
+                        overflow = context_overflow(raw)
+                        if overflow:
+                            self.json(response.status, {"error": overflow})
+                            return
+                        detail = session.cleaned(raw, 1_024)
                     self.json(response.status, {"error": {"message": f"Server HTTP {response.status}. {detail}"}})
                     return
                 self.respond(200, None, response.getheader("Content-Type") or "application/json")
@@ -1717,7 +1908,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(202, {"ok": True})
             return
         elif path.path in ("/api/launch", "/api/switch-check", "/api/stop", "/api/live-monitor", "/api/download-review", "/api/download-cancel", "/api/chat/session",
-                          "/api/chat/prompt", "/api/chat/cancel", "/api/chat/permission",
+                          "/api/chat/prompt", "/api/chat/cancel", "/api/chat/permission", "/api/chat/mode",
                           "/api/chat/resume", "/api/chat/delete"):
             body = self.read_body(MAX_PROMPT_BODY if path.path == "/api/chat/prompt" else MAX_BODY)
             if path.path == "/api/download-review":
@@ -1745,7 +1936,10 @@ class Handler(BaseHTTPRequestHandler):
                         engine = body.get("local_engine")
                         if "local_engine" in body and (type(engine) is not int or body.get("provider") != LOCAL_PROVIDER):
                             raise ValueError("Choose the current local model.")
-                        app.chat_session(body.get("model"), body.get("workspace"), local_engine=engine)
+                        mode = body.get("mode", CHAT_MODE)
+                        if mode not in (CHAT_MODE, AGENT_MODE):
+                            raise ValueError("Choose Chat or Agent.")
+                        app.chat_session(body.get("model"), body.get("workspace"), local_engine=engine, mode=mode)
                 except PermissionError as error:
                     self.json(403, {"error": str(error)})
                     return

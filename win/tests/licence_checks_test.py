@@ -14,7 +14,7 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 from gate_check_lib import run_checks
 from package_audit import (COMGR_LICENCE, HIP_DLLS, INDEX, MODELS, THIRD, Report, check_internal, check_licences,
-                           check_plugins)
+                           check_plugins, expected_plugins)
 
 SCOPE = "win/tools/profile-scope.json"
 PROFILE = "win/profiles/tiny.yaml"
@@ -317,13 +317,15 @@ class NativePathAuditTest(unittest.TestCase):
 class PluginAuditTest(unittest.TestCase):
     """check_plugins (plugload-2612): every plugin a shipped profile needs is in a GPU package."""
 
-    def package(self, drop=()):
+    def package(self, drop=(), extra=(), cpu=False):
         root = Path(tempfile.mkdtemp(dir=os.environ["RAD_TEST_TMPDIR"]))
-        files = ["share/radiance/kernels/libr4d.dll", "share/radiance/kernels/ktqi.dll",
-                 "share/radiance/kernels/libavx.dll", "share/radiance-ernie55/kernels/libr4d_ernie55.dll",
-                 "share/radiance/architectures/qwen4_ktq.dll", "share/radiance/architectures/bailing_ktq.dll",
-                 "share/radiance-looper/architectures/qwen4exp_fp8.dll", "share/radiance-looper/kernels/loopk.dll"]
-        for rel in files:
+        variant = "win64-cpu" if cpu else "win64"
+        (root / "MANIFEST.json").write_text(json.dumps({"package": variant}), encoding="utf-8")
+        helpers = root / "libexec/brilliance"
+        helpers.mkdir(parents=True)
+        for source in (TOOLS.parent / "cmake/package.tsv", TOOLS.parent / "libexec/activation.ps1"):
+            (helpers / source.name).write_bytes(source.read_bytes())
+        for rel in expected_plugins(cpu).union(extra):
             if rel not in drop:
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_bytes(b"MZ")
@@ -346,8 +348,23 @@ class PluginAuditTest(unittest.TestCase):
 
     def test_missing_kernel_plugin_names_the_profile(self):
         rep = self.package(drop={"share/radiance/kernels/ktqi.dll"})
-        self.assertEqual(len(rep.errors), 1)
-        self.assertIn("profiles/ling.yaml names the kernel plugin ktqi", rep.errors[0])
+        self.assertIn("profiles/ling.yaml names the kernel plugin ktqi", "\n".join(rep.errors))
+
+    def test_wrong_home_does_not_supply_a_private_kernel(self):
+        private = "share/radiance-qwen4/kernels/libr4d_qwen4.dll"
+        wrong = "share/radiance/kernels/libr4d_qwen4.dll"
+        errors = "\n".join(self.package(drop={private}, extra={wrong}).errors)
+        self.assertIn(private + " is missing", errors)
+        self.assertIn("unexpected plugin file: " + wrong, errors)
+
+    def test_missing_stock_dll_is_not_a_cpu_package(self):
+        rep = self.package(drop={"share/radiance/kernels/libr4d.dll"})
+        self.assertIn("libr4d.dll is missing", "\n".join(rep.errors))
+
+    def test_opencast_home_is_complete(self):
+        for path in ("kernels/opencast.dll", "python/ocast_cli.py"):
+            rep = self.package(drop={"share/radiance-opencast/" + path})
+            self.assertIn(path + " is missing", "\n".join(rep.errors))
 
     def test_missing_plugin_home_and_architectures(self):
         rep = self.package(drop={"share/radiance-ernie55/kernels/libr4d_ernie55.dll",
@@ -358,9 +375,10 @@ class PluginAuditTest(unittest.TestCase):
         self.assertIn("bailing_ktq.dll is missing", text)
         self.assertIn("loopk.dll is missing", text)
 
-    def test_cpu_package_is_exempt(self):
-        rep = self.package(drop={"share/radiance/kernels/libr4d.dll", "share/radiance/kernels/ktqi.dll"})
-        self.assertEqual(rep.errors, [])
+    def test_cpu_package_requires_only_its_catalog(self):
+        self.assertEqual(self.package(cpu=True).errors, [])
+        rep = self.package(cpu=True, drop={"share/radiance/kernels/libavx.dll"})
+        self.assertIn("libavx.dll is missing", "\n".join(rep.errors))
 
 
 if __name__ == "__main__":

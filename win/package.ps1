@@ -23,6 +23,8 @@
     share\radiance-ernie55\  ERNIE-5.5's kernel library from RadianceErnie55 (kernels\libr4d_ernie55.dll,
                       plugin\ernie55); serve.ps1 puts it ahead of share\radiance for a profile whose
                       kernels: list names libr4d_ernie55, so no other model loads it
+    share\radiance-qwen4\  RadianceQwen4's kernel library (kernels\libr4d_qwen4.dll, plugin\qwen4); serve.ps1
+                      puts it ahead of share\radiance for a profile whose kernels: list names libr4d_qwen4
     share\doc\radiance\  LICENSE, NOTICE and the third-party licenses NOTICE names
     profiles\         the qualified YAML profiles (win\profiles)
     libexec\brilliance\  hfget.ps1, the Hugging Face fetcher a repo-id --model runs,
@@ -181,6 +183,8 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Write-Host "== install $BuildDir -> $stage"
 & cmake --install $BuildDir --prefix $stage | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'cmake --install failed' }
+& cmake "-DBRL_BUILD=$BuildDir" "-DBRL_DATA=$stage\share" -P (Join-Path $PSScriptRoot 'cmake\BrilliancePackage.cmake')
+if ($LASTEXITCODE -ne 0) { throw 'installed plugin files differ from expected-package.txt' }
 
 foreach ($p in 'include', 'lib', 'libexec\radiance') {
   $x = Join-Path $stage $p
@@ -282,10 +286,6 @@ foreach ($need in 'bin\brl-stacks.exe', 'libexec\brilliance\resolve-stacks.py', 
                   'libexec\brilliance\update.ps1', 'libexec\brilliance\settings.ps1', 'bin\rad-export', 'bin\rad-export.cmd', 'share\radiance\recipes') {
   if (-not (Test-Path (Join-Path $stage $need))) { throw "the install did not produce $need" }
 }
-# The ERNIE-5.5 profiles name libr4d_ernie55, which a GPU package carries in its own plugin home.
-if ($hip -and -not (Test-Path (Join-Path $stage 'share\radiance-ernie55\kernels\libr4d_ernie55.dll'))) {
-  throw 'the install did not produce share\radiance-ernie55\kernels\libr4d_ernie55.dll, which the ERNIE-5.5 profiles name'
-}
 $docs = New-Item -ItemType Directory -Force (Join-Path $stage 'docs')
 Copy-Item (Join-Path $PSScriptRoot 'DASHBOARD.md') $docs.FullName
 Copy-Item (Join-Path $PSScriptRoot 'AGENT-INSTRUCTIONS.md') $docs.FullName
@@ -316,6 +316,8 @@ if ($hip) {
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'model-licenses') (Join-Path $stage 'share\doc\radiance\model-licenses')
 Copy-Item (Join-Path $PSScriptRoot 'tools\reload-server.ps1') (Join-Path $stage 'tools')
 Copy-Item (Join-Path $PSScriptRoot 'serve.ps1') $stage
+Copy-Item (Join-Path $PSScriptRoot 'libexec\activation.ps1') (Join-Path $stage 'libexec\brilliance')
+Copy-Item (Join-Path $PSScriptRoot 'cmake\package.tsv') (Join-Path $stage 'libexec\brilliance')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'app\Brilliance Server.cmd') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'dashboard.ps1') -Destination (Join-Path $stage 'tools')
 $dashboardDir = Join-Path $stage 'dashboard'

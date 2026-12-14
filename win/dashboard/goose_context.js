@@ -1,4 +1,4 @@
-import { json } from "./dashboard.js";
+import { findModelProfile, json } from "./dashboard.js";
 import { termButton } from "./glossary.js";
 
 function add(parent, tag, text = "", className = "") {
@@ -152,6 +152,43 @@ function renderReport(parent, report) {
       add(item, "span", tokenCount(part.tokenCount), "xray-count");
     }
   }
+}
+
+// Goose spends about 9K tokens on instructions and tools before the first message.
+export const CONTEXT_CANT_CHAT = 12288;
+export const CONTEXT_SHORT_CHAT = 20480;
+
+export function smallContextNotice(chat) {
+  const tokens = chat?.local ? chat.model_context : null;
+  if (!Number.isSafeInteger(tokens) || tokens <= 0 || tokens >= CONTEXT_SHORT_CHAT) return "";
+  return tokens < CONTEXT_CANT_CHAT ?
+    `This model is loaded with ${tokens.toLocaleString()} tokens of context. Sandbox chat needs about 9K before your first message, so replies will fail. Raise Context tokens and load again.` :
+    `This model is loaded with ${tokens.toLocaleString()} tokens of context, enough for short chats only. Raise Context tokens for longer ones.`;
+}
+
+const sizeMount = document.querySelector('[data-sandbox-mount="context"]');
+if (sizeMount) {
+  const note = document.createElement("p");
+  note.id = "context-size-note";
+  note.className = "hint context-size-note";
+  note.hidden = true;
+  const text = add(note, "span");
+  const open = add(note, "button", "Open Local Models", "secondary");
+  open.type = "button";
+  let shown = null;
+  open.addEventListener("click", async () => {
+    await findModelProfile(shown?.model);
+    const settings = document.getElementById("load-settings");
+    if (settings) settings.open = true;
+    document.getElementById("context")?.focus();
+  });
+  sizeMount.before(note);
+  document.getElementById("chat").addEventListener("sandboxchange", ({ detail }) => {
+    shown = detail;
+    const message = smallContextNotice(detail);
+    note.hidden = !message;
+    if (text.textContent !== message) text.textContent = message ? message + " " : "";
+  });
 }
 
 const mount = document.querySelector('[data-sandbox-mount="context"]');

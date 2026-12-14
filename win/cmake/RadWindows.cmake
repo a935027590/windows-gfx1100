@@ -1,4 +1,4 @@
-# Brilliance: everything the Windows build does differently, in one file.
+# Brilliance: entry point for Windows build settings and target wiring.
 #
 # Included from the top-level CMakeLists.txt right after project() on WIN32; brl_windows_finalize()
 # runs at the end of the top-level file. The plugin half -- the compiler check, the flags every
@@ -10,9 +10,38 @@
 
 include_guard(GLOBAL)
 
+# Clang's prefix maps cover debug locations and source macros, including HIP device
+# compilation. Apply them before RadWindows creates targets. Clang can see either
+# spelling of a Windows path, so supply both. Map nested roots after the source root.
+function(brl_build_path_map root destination)
+  if(root)
+    file(TO_CMAKE_PATH "${root}" _path)
+    string(REGEX REPLACE "/+$" "" _path "${_path}")
+    string(REPLACE "/" "\\" _native "${_path}")
+    set(_compile "$<COMPILE_LANGUAGE:C,CXX,HIP>")
+    set(_test_source "$<BOOL:$<TARGET_PROPERTY:BRL_TEST_SOURCE_PATH>>")
+    foreach(_spelling "${_path}" "${_native}")
+      add_compile_options(
+        "$<$<AND:${_compile},$<NOT:${_test_source}>>:-ffile-prefix-map=${_spelling}=${destination}>"
+        "$<$<AND:${_compile},${_test_source}>:-fdebug-prefix-map=${_spelling}=${destination}>")
+    endforeach()
+  endif()
+endfunction()
+brl_build_path_map("${CMAKE_CURRENT_SOURCE_DIR}" "/brilliance/src")
+brl_build_path_map("${CMAKE_CURRENT_BINARY_DIR}" "/brilliance/build")
+brl_build_path_map("$ENV{HIP_PATH}" "/brilliance/rocm")
+brl_build_path_map("$ENV{BRILLIANCE_FFMPEG_ROOT}" "/brilliance/ffmpeg")
+brl_build_path_map("$ENV{VCToolsInstallDir}" "/brilliance/msvc")
+add_compile_options(
+  "$<$<COMPILE_LANGUAGE:C,CXX,HIP>:-fdebug-compilation-dir=/brilliance/build>"
+  "$<$<COMPILE_LANGUAGE:C,CXX,HIP>:-gno-codeview-command-line>")
+# Keep the PDB beside the binary for local debugging and record only its filename
+# in the PE. The portable package uses its link map for stack resolution.
+add_link_options("LINKER:/PDBALTPATH:%_PDB%")
+
 # Brilliance's own release: what the package name carries. The project() version stays radiance's,
 # the release this tree was taken from.
-set(BRILLIANCE_VERSION "2026.12.13" CACHE INTERNAL "Brilliance's release")
+set(BRILLIANCE_VERSION "2026.12.14" CACHE INTERNAL "Brilliance's release")
 # The upstream revision the port is on, as `git describe --tags` names it, and its commit; an upstream
 # merge moves it. Since the merge of upstream's main at 855c1b07 (2026-11-28) it is past v2.3.0.
 # The upstream release and exact commit integrated by the Windows build.
@@ -67,8 +96,9 @@ endif()
 # more to the point, what is deliberately not). brl_prelude.h declares the POSIX functions that
 # live in standard C headers on Linux and that the UCRT lacks; it is force-included so that no
 # standard header has to be shadowed for them.
-include_directories(BEFORE "${CMAKE_SOURCE_DIR}/win/compat/include")
-add_compile_options("SHELL:-include \"${CMAKE_SOURCE_DIR}/win/compat/include/brl_prelude.h\"")
+set(_brl_posix "$<NOT:$<BOOL:$<TARGET_PROPERTY:BRL_NATIVE_HEADERS>>>")
+include_directories(BEFORE "$<${_brl_posix}:${CMAKE_SOURCE_DIR}/win/compat/include>")
+add_compile_options("$<${_brl_posix}:SHELL:-include \"${CMAKE_SOURCE_DIR}/win/compat/include/brl_prelude.h\">")
 add_library(brl_compat STATIC
   "${CMAKE_SOURCE_DIR}/win/compat/src/compat_misc.cpp"
   "${CMAKE_SOURCE_DIR}/win/compat/src/compat_dl.cpp"
@@ -94,10 +124,12 @@ install(DIRECTORY "${CMAKE_SOURCE_DIR}/win/compat/include/"
 # A radiance source reaches them from an `#if defined(_WIN32)` branch as "os/os.h".
 include_directories(AFTER "${CMAKE_SOURCE_DIR}/win")
 add_library(brl_os STATIC "${CMAKE_SOURCE_DIR}/win/os/os_win32.cpp"
+                          "${CMAKE_SOURCE_DIR}/win/os/host_budget.cpp"
+                          "${CMAKE_SOURCE_DIR}/win/os/host_budget_win32.cpp"
                           "${CMAKE_SOURCE_DIR}/win/os/gpu_win32.cpp"
                           "${CMAKE_SOURCE_DIR}/win/os/service_win32.cpp")
 target_link_libraries(brl_os PUBLIC brl_compat advapi32 shell32 ole32 rstrtmgr psapi gdi32 pdh
-                      synchronization)
+                      synchronization dxgi)
 target_compile_features(brl_os PRIVATE cxx_std_20)
 # Every target from here on -- the core, the tools, the tests, every plugin -- links both.
 link_libraries(brl_compat brl_os)
@@ -362,6 +394,9 @@ function(_brl_collect_targets dir out)
 endfunction()
 
 function(brl_windows_finalize)
+  include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/BrilliancePackage.cmake")
+  brl_check_registrations()
+  set_property(TARGET rad_vendor_yyjson rad_vendor_ryml PROPERTY BRL_NATIVE_HEADERS ON)
   # THE DEVICE BACKEND. core/CMakeLists.txt globs core/device, which brings the AQL backend: HSA
   # queues the engine writes itself, the fat-binary registration it interposes (aql_code.cpp) and
   # its copy kernels (aql_blit.hip). None of that exists on Windows, where the HIP runtime owns the
@@ -450,6 +485,7 @@ function(brl_windows_finalize)
     target_sources(rad_core PRIVATE "${CMAKE_SOURCE_DIR}/win/diag/sysinfo_win32.cpp")
     # The collective trace core/runtime/issue.cpp feeds and a stall prints (win/device/coll_trace.h).
     target_sources(rad_core PRIVATE "${CMAKE_SOURCE_DIR}/win/device/coll_trace.cpp")
+    target_sources(rad_core PRIVATE "${CMAKE_SOURCE_DIR}/win/device/transport.cpp")
   endif()
 
   # BRILLIANCE'S OWN IDENTITY, beside upstream's version and plugin ABI: the release, the source

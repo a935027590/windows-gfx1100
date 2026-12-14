@@ -1577,7 +1577,7 @@ const std::vector<ConfigOpt>& config_opts() {
                 "default `thinking_token_budget` for chat requests that do not set one: at\n"
                 "                                    N reasoning tokens the reasoning block is closed and the answer follows,\n"
                 "                                    so a client's max_tokens is not spent on reasoning alone. Unset is no\n"
-                "                                    limit. Needs a reasoning block that ends in one token, as </think> is",
+                "                                    limit. Needs a reasoning block that ends in 1 to 8 tokens; </think> is one",
                 &Config::thinking_token_budget, 0, INT32_MAX,
                 [](const Config& c) { return c.thinking_token_budget < 0 ? std::string("none") : num_s(c.thinking_token_budget); }),
         opt_bool("--defer-think-grammar", "MODE",
@@ -1586,6 +1586,15 @@ const std::vector<ConfigOpt>& config_opts() {
                 "                                    GBNF mask walks while reasoning, O(1) EOG suppression, bit-exact\n"
                 "                                    parity with eager masking); off forces eager masking from token 0",
                 &Config::defer_think_grammar, "on", "off"),
+        /* Brilliance (issue #26): upstream's fixed 64 MiB (gbnf_internal.h, kMaxPlanBytes) as a
+         * setting; the ceiling is measured (REFERENCE.md). Kept in step with sample/gbnf.h by a
+         * static_assert in engine_bringup.cpp. */
+        opt_int("--grammar-mask-limit", "MIB",
+                "the MiB one compiled grammar's precomputed token masks may hold, 64 (default)\n"
+                "                                    to 256. A tool-calling request whose tool grammar needs more is refused\n"
+                "                                    naming this setting. Each compiled grammar stays cached: a raised limit\n"
+                "                                    lets the cache hold two such grammars (twice the limit)",
+                &Config::grammar_mask_limit, 64, 256),
         opt_samp_of("--typical-p", "F",
                 "default typical_p, (0, 1]. This flag and the eleven below set the default\n"
                 "                                    for requests that do not name the field; a request that names it wins",

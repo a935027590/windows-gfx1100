@@ -6081,6 +6081,35 @@ TEST(the_host_admission_keeps_6_gib_free) {
     in.commit_avail = 10 * GiB;
     CHECK(!host_admit(in).ok);
     CHECK_EQ(kHostRamFloor, 6 * GiB);
+    in.commit_avail = 200 * GiB;
+
+    in.ram_store = 24 * GiB;
+    in.pins = in.pin_cap - in.pinned_now;
+    CHECK(host_admit(in).ok);
+#if defined(_WIN32)
+    in.commit_avail = -1;
+    CHECK(!host_admit(in).ok);
+    in.commit_avail = 200 * GiB;
+    in.avail = -1;
+    CHECK(host_admit(in).why.find("unknown-ram") != std::string::npos);
+    in.avail = 106 * GiB;
+    CHECK(host_admit(in, {hb::Bytes::unknown(), hb::Reason::UnknownBudget}).why.find("unknown-budget") != std::string::npos);
+#endif
+
+    /* A pin cap of 0 is no room, not "no limit" (core/device/pin_cap.h; the architecture review's
+     * zero-cap finding, 2026-12-13): pinned pools are refused by name; a plan with none is not. */
+    in.pin_cap = 0;
+    o = host_admit(in);
+    CHECK(!o.ok);
+    CHECK(o.why.find("may pin no host memory") != std::string::npos);
+#if defined(_WIN32)
+    CHECK(o.why.find("proc-cap") != std::string::npos);
+#endif
+    in.pins = 0;
+    CHECK(host_admit(in).ok);
+    in.pin_cap = -1;                                    /* no limit */
+    in.pins = 40 * GiB;
+    CHECK(host_admit(in).ok);
 
 #if defined(_WIN32)
     /* This machine, now: ask for all the memory available as RAM store. The guard refuses. */

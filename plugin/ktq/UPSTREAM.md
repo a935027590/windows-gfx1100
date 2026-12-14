@@ -1,11 +1,26 @@
 # radiance-ktq
 
+The source pin below describes upstream, not DLL compatibility. Rebuild Windows plugins with
+the matching [Brilliance SDK ABI 1](../../win/PLUGINS.md) on Radiance ABI 50.
+
 - Upstream: keptn42/radiance-ktq (formerly radiance-exl3-oot), https://codeberg.org/keptn42/radiance-ktq
   (Apache-2.0; exllamav3's trellis decode is MIT).
-- Base: tag ktq-2.9.0-r0.6.10, commit 88e744bb18c0c86fde17f93665071b08603797f6 (Radiance v2.9.0, plugin ABI 50),
-  merged 2026-12-12 on pm/ktq-2612. Before it: ktq-2.6.0-r0.6.1, 53da394ab78cd1ae3ab0383e3a45cbe5e4981b77 (ABI 48).
-- Newest upstream release seen (2026-12-12): ktq-2.9.0-r0.6.10, 88e744bb (the base). `main` was then at a1c28b0,
-  96 commits later, unreleased.
+- Base: `main` at 163ff57d0d677fc889b97dfb99e4397939b945a8 (2026-12-13, Radiance v2.9.0, plugin ABI 50,
+  unreleased), taken 2026-12-13 on pm/ktq-main: 11 commits past tag ktq-2.9.0-r0.6.10 (88e744bb18c0c86fde17f93665071b08603797f6),
+  merged 2026-12-12 on pm/ktq-2612. Before that: ktq-2.6.0-r0.6.1, 53da394ab78cd1ae3ab0383e3a45cbe5e4981b77 (ABI 48).
+- What main brought into the paths below (`git diff ktq-2.9.0-r0.6.10 163ff57d -- plugins common`), both files
+  taken as upstream's bytes (ours were still r0.6.10's):
+  - `2483459` refactor(common,gemma4,ktqquant): `MoeQKTQ::Cfg::sh_first_rows` (default 100, <= 0 turns
+    sh_first off) replaces the fixed `kSharedFirstRows` in `pass`; `MoeQKTQ::Work::aq_in` / `aq_in_plane`, a
+    caller's KtqAq site on `w.h.x` for the KTQ shared gate_up; `issue_ktq_proj_rows`' optional `out_r0`
+    (`common/ktq_arch/rad_block_moe_q_ktq.h`, `common/ktq_arch/ktq_dense_op.h`). Its gemma4_ktq and ktqquant
+    parts are in plugins this folder does not take.
+  - `9df9c76` fix(common): the shared gate_up uses `w.aq_in` only when `wt_sh_gu.is_ktqi`.
+  - In Brilliance's shipped plugins nothing sets `aq_in` or `sh_first_rows`, so qwen4_ktq and bailing_ktq run as
+    before (the default 100 is the old constant).
+  - Main's other commits touch nothing taken here: `model-catalog.json`, README, CONTRIBUTING, `tools/`, and
+    `plugins/ricursive_ktq/README.md`. LICENSE, NOTICE and LICENSES are unchanged.
+- Newest upstream release seen (2026-12-13): ktq-2.9.0-r0.6.10, 88e744bb. `main` 163ff57d is the base.
 - Update steps: win/PLUGINS.md section 7.
 
 File map. This folder mirrors keptn's tree one to one (since 0.4.6; before it, plugin/ktqi held it with flattened

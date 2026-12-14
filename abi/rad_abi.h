@@ -12,7 +12,8 @@
 extern "C" {
 #endif
 
-/* Bumped whenever anything a plugin compiles against changes shape: this header, rad_types.h,
+/* Radiance source baseline (Windows also requires BRL_PLUGIN_ABI_VERSION). Radiance bumps it
+ * whenever anything a plugin compiles against changes shape: this header, rad_types.h,
  * rad_builder.h, rad_runtime.h, rad_device.h, rad_encoding.h, rad_quant.h, rad_sample.h or
  * rad_spechub.h, a field appended to a struct included; the release that ships the change assigns
  * the number. Every kind of plugin reports it, and a plugin that does not report exactly this
@@ -55,8 +56,8 @@ typedef struct RadPluginInfo {
     const char* build_target;
 } RadPluginInfo;
 
-/* Every plugin exports these three; rad_plugin_abi_layout is RAD_PLUGIN_ABI_LAYOUT_EXPORT
- * (rad_abi_layout.h). */
+/* Every plugin exports these three; RAD_PLUGIN_ABI_LAYOUT_EXPORT (rad_abi_layout.h) emits
+ * rad_plugin_abi_layout and, on Windows, the required brl_plugin_sdk_v1 query. */
 uint32_t             rad_plugin_abi_version(void);
 uint64_t             rad_plugin_abi_layout(void);
 const RadPluginInfo* rad_plugin_info(void);

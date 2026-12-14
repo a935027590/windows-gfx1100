@@ -69,6 +69,8 @@ function New-Package([string]$dir, [string]$ver, [switch]$MissingScheduler, [str
   [void][IO.Directory]::CreateDirectory((Join-Path $dir 'libexec\brilliance'))
   Copy-Item (Join-Path $win 'libexec\update.ps1') (Join-Path $dir 'libexec\brilliance\update.ps1')
   Copy-Item (Join-Path $win 'libexec\settings.ps1') (Join-Path $dir 'libexec\brilliance\settings.ps1')
+  Copy-Item (Join-Path $win 'libexec\activation.ps1') (Join-Path $dir 'libexec\brilliance')
+  Copy-Item (Join-Path $win 'cmake\package.tsv') (Join-Path $dir 'libexec\brilliance')
   $files = [ordered]@{}
   foreach ($f in (Get-ChildItem -LiteralPath $dir -Recurse -File | Sort-Object FullName)) {
     $files[$f.FullName.Substring($dir.Length + 1).Replace('\', '/')] = Sha $f.FullName

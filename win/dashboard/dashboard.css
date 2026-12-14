@@ -422,6 +422,12 @@ summary { font-weight: 630; }
 .catalog-row[aria-pressed="true"] { border-color: var(--strong-line); color: var(--red-dark); background: var(--red-soft); }
 .catalog-row strong { font-weight: 680; }
 .catalog-row small { color: var(--muted); font-size: 11px; font-weight: 470; }
+/* All: a family's profiles under one heading, each row named by what sets it apart. */
+.catalog-family { margin: 10px 9px 2px; color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; overflow-wrap: anywhere; }
+.catalog-row.in-family { padding-left: 17px; }
+/* A pipeline profile: the serve-pipe.ps1 command to copy, in place of load controls. */
+.pipeline-command { display: grid; justify-items: start; gap: 6px; margin-top: 8px; }
+.pipeline-command code { display: block; max-width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--rail); font: 12px/1.45 Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
 .model-detail { min-width: 0; overflow: auto; }
 .model-selection { max-width: 820px; padding: 14px clamp(14px, 2.4vw, 24px); }
 .detail-heading h2 { font-size: 20px; letter-spacing: -.03em; overflow-wrap: anywhere; }

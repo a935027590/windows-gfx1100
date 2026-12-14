@@ -29,11 +29,12 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/loopk ${CMAKE_CURRENT_BINARY_DIR}/l
 # The looper build of qwen4exp_fp8: the target is qwen4exp_fp8_looper, the file qwen4exp_fp8.dll, so
 # it shadows the stock plugin from this home.
 set(_q4 ${CMAKE_SOURCE_DIR}/arch/qwen4exp_fp8)
+set(_loop_q4 ${CMAKE_CURRENT_SOURCE_DIR}/arch/qwen4exp_fp8)
 rad_add_plugin(qwen4exp_fp8_looper architectures
-               SOURCES ${_q4}/qwen4exp_fp8.cpp ${_q4}/pipe_link_impl.cpp ${_q4}/loop/loop_adapter.cpp)
+               SOURCES ${_q4}/qwen4exp_fp8.cpp ${_q4}/pipe_link_impl.cpp ${_loop_q4}/loop/loop_adapter.cpp)
 set_target_properties(qwen4exp_fp8_looper PROPERTIES OUTPUT_NAME qwen4exp_fp8)
 target_compile_definitions(qwen4exp_fp8_looper PRIVATE RAD_QWEN4EXP_LOOP=1 RAD_LOOP_HOOKS=1)
-target_include_directories(qwen4exp_fp8_looper PRIVATE ${_q4})
+target_include_directories(qwen4exp_fp8_looper PRIVATE ${_q4} ${_loop_q4})
 
 # The looper home's kernel set is the stock home's plus loopk: the stock kernels come from the stock
 # home behind it on the search path, so nothing is copied here.

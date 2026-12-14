@@ -7,111 +7,101 @@ inference engine, for AMD Radeon AI PRO R9700 cards (RDNA4, `gfx1201`): no WSL, 
 serves OpenAI-style Chat Completions and Responses and Anthropic-style Messages, so any client that lets you
 set its base URL and model name can use it ([Connect a client](#connect-a-client)).
 
+## What's new in 2026.12.14
+
+**Brilliance 2026.12.14: Windows Core Restructure + Desktop Polish**
+
+**Four clear parts.** Brilliance's source is now organised as the Windows Desktop App, Plugins,
+Windows Core and Radiance Core, and every difference from upstream Radiance is recorded and checked.
+Nothing changes in how you install, start or use Brilliance: the same profiles and commands work.
+[How it's built](#how-its-built) and [Windows Core](docs/WINDOWS-CORE.md) show which files serve a
+request, in order.
+
+**Chat first, tools when you want them.** New Sandbox chats start in **Chat**, with Goose's four
+default extensions off. Choose **Agent** beside **New chat** for tools, subagents and extensions.
+Switch while the chat is idle to keep the conversation; the next message uses the new mode. History
+remembers the choice. If context is short, **Open Local Models** takes you to **Advanced** for the
+loaded profile. A turn that won't fit tells you whether to start a new chat or raise **Context tokens**
+and reload. [Desktop guide](win/DASHBOARD.md)
+
+**Local Models and downloads.** Browse **All** by model family and variant. The shorter labels in
+Local Models and Sandbox leave more space for the model list and chat. Download review shows the
+size, estimated time and where the files will go. Built-in downloads use fixed revisions. The two
+archived Gemma 4 profiles still load local files, but Desktop no longer offers to download them and
+`-Fetch` refuses the archived sources. [Model files](win/SUPPORT.md#find-your-model-file)
+
+**Starting and stopping.** Desktop explains a slow first start and stays in **Stopping** until the
+engine exits. Editing the API key reference or toggling **Enable local API** clears an old key error.
+If the package, profile or log path contains `!` or `%`, a background start now stops
+with instructions to move or rename the folder. [Installation](#installation)
+
+**One Windows memory budget.** The launcher, Fleet, one process per card, `-Advise` and live requests
+to pin RAM use the same budget rules. A zero pin limit means no room. Desktop uses the engine's
+machine report for fit hints and checks the replacement's estimated RAM before **Switch** stops the
+current model. If a check fails, the current model stays available. Plans now also count the pinned
+staging a step needs (and a media model's host copies) before the pools are allocated, once per layout
+rather than once per card. [Memory checks](REFERENCE.md)
+
+**Loading several models (Fleet).** If the client that asked for a load disconnects or times out,
+the load is dropped or stopped at a safe point, unless another request still needs that model. An
+explicit unload also cancels a load in progress. A prefetch (`load?wait=0`) no longer pushes out busy
+models, and earlier requests get host memory first. A load that can never fit is refused before
+other models are unloaded. [Multiple models](docs/MULTIMODEL.md)
+
+**Sharing a card with other programs (issue #28).** On an eligible one-card profile, Brilliance
+tries fewer parallel requests, then a shorter context, before it gives up. Qwen4 and Inkling can
+also read experts from the model file, which can be much slower. Check Desktop's ready message or
+the server log for the limits actually loaded. [16 GB cards](#16-gb-cards)
+
+**Tool search (issue #26).** `/v1/messages` accepts `tool_reference` in a `tool_result`. Mark tools
+`defer_loading: true` to keep them out of the prompt and grammar until selected. For large tool lists,
+`grammar-mask-limit` sets the mask budget in MiB. [Messages and tool search](win/SUPPORT.md#messages-and-tool-search)
+
+**Tool calls and reasoning limits.** Chat Completions and Messages now accept models whose template
+writes Hermes-style calls, `<tool_call>{"name": ..., "arguments": {...}}</tool_call>`. A streamed call
+is reported only once it is complete. Reasoning limits (`reasoning.min_tokens`, `max_tokens`,
+`thinking_token_budget`) and the reasoning-token count now also work when the model's closing tag,
+such as `</think>`, is up to eight tokens long. Before, a request that set a limit on a model whose
+closing tag was more than one token got HTTP 400; past eight tokens it still does.
+[Tool calls and reasoning](win/SUPPORT.md#tool-calls-and-reasoning-limits)
+
+**Longer ERNIE chats.** `ernie55-4card-iq3rs-ppc-dspark` now takes one request of up to 32,768
+tokens, up from 16,384. The single-process variant stays at 16,384. [Profiles](win/PREVIEW.md#the-profiles)
+
+**Plugins and pipelines.** The experimental PP2×TP2 pipeline moves to its Radiance 2.9.0 base and fixes
+first-stage calibration. Select it in Local Models and use **Copy command** to run it in PowerShell.
+The KTQ plugins include the upstream changes since `ktq-2.9.0-r0.6.10`. RadianceQwen4's
+`libr4d_qwen4` is a separate, opt-in kernel library. No packaged profile selects it: its greedy text
+can differ from the standard kernels'. [Plugins](win/SUPPORT.md#plugins)
+
+**OpenCast steering (optional).** The package carries Code000's RadianceOpenCast plugin, which steers
+a model's activations with a CAST v4 `.ocast` bundle. No bundle ships and no packaged profile uses it.
+To try it on a model with CAST support, put `opencast` first in a custom GPU profile's `kernels:`,
+make the control-vector shim with `share\radiance-opencast\python\ocast_cli.py emit-shim` and set
+`OPENCAST_BUNDLE` before starting. It was checked to load, upload a bundle and generate; how well it
+steers was not measured.
+[OpenCast settings](REFERENCE.md#radianceopencast) · [Plugins](win/SUPPORT.md#plugins)
+
+**Qwen Image Edit Plus on two cards.** Its tensor-parallel graph used a collective that the
+schema check refuses; it now uses the common one. This was checked on the host only: no Edit Plus
+model was available to run on cards, and no profile ships for it.
+
+**Plugin authors:** rebuild older DLLs with this engine's Windows SDK, even if they report Radiance
+ABI 50. Brilliance now checks **Brilliance SDK ABI 1** as well as Radiance ABI 50 and the layout
+fingerprint before reading plugin metadata. A kernel's `scratch` size is now worked out with the same
+resolved options its `init` sees, and a negative size refuses the request. The Looper's sources moved
+to `plugin/looper/`, and [How it's built](#how-its-built) maps every part to its folder. The bundled
+plugins need no setup. [Plugin SDK](docs/PLUGIN.md)
+
+**Download** `Brilliance-2026.12.14-<sha>-win64.zip` and check its SHA-256 using the
+[installation steps](#2-get-the-package). It is the same download for R9700, RX 9070 and RX 9060 cards.
+
 ## What's new in 2026.12.13
 
-**Brilliance 2026.12.13: Maintenance Update + Version Control**
-
-Brilliance 2026.12.13 is the first release named by the day it ships. It also fixes the VRAM budget on
-a card that drives your monitors (issue #22), the 16 GB profiles on a 32 GB PC (issue #23),
-DeepSeek-V4.1's short prompts on four cards and its context for the desktop Sandbox chat, and the GPU count
-Discover shows for the two-stage pipeline profiles. It keeps Radiance 2.9.0 and ROCm 10.2.0, and the plugin
-SDK stays at ABI 50.
-
-**Date versions.** Releases after 0.4.6 are named `YYYY.MM.DD`, the day they ship: this one is
-`2026.12.13`, tag `v2026.12.13`, package `Brilliance-2026.12.13-<sha>-win64.zip`. `serve.ps1 -Update`, the
-launch notice and the desktop app's Updates page in 0.4.6 and earlier rank it above 0.4.6 and offer it as
-newer. For side-by-side updates the folder needs room for `\versions\2026.12.13`, five characters more than
-a 0.4.x name, within the 146-character limit. [Updating](#updating) ·
-[Desktop updates](win/DASHBOARD.md#update-brilliance)
-
-**Desktop: fewer steps and plain words.** Every page says Brilliance and shows model names, not file names.
-Once a model is on this PC, the Sandbox offers **Load and chat**: from **Get started** to a chat is two
-clicks. **New chat** asks first only when an unsent message or attachment would be cleared. Local Models
-reads top to bottom: the model, one line with its GPUs, size and where the file is, **Load …**, then one
-**Options** group (GPU, Model file, Advanced) and a quiet **Details**. **Running model** shows the model's
-name, its state and the cards it holds. Headers and controls are smaller, and the window can shrink to
-390 × 520, where the sidebar becomes a row of icons. [Desktop guide](win/DASHBOARD.md) ·
-[Load a model](win/DASHBOARD.md#load-a-model)
-
-**Desktop: profiles and settings you can trust.** Each profile remembers its GPUs, context, parallel
-requests and drafting from its last load and restores them when you select it again, also after a restart.
-A file that several profiles use opens the one that suits this PC (no longer the 16 GB-card profile first),
-in **Local files** and in Discover alike, and names it. The fit hint counts the GPU memory a profile made
-for smaller cards uses, and says **Fit unknown** when there is no size to go on. **Load**, **Switch to …**
-and **Review download…** are turned off, with the reason, when the cards you picked don't match the
-profile's GPU count. With no cards picked, the GPU choice reads **Automatic**, and the engine port field
-shows the port the next load uses. The two-stage pipeline profiles are listed but start only with
-`tools\serve-pipe.ps1`. In Goose settings an external provider needs its own model ID; **Brilliance
-(local)** uses the model loaded in Local Models. [Load a model](win/DASHBOARD.md#load-a-model) ·
-[Sandbox](win/DASHBOARD.md#sandbox)
-
-**BetterBench 26.12.1.1.** The desktop app bundles BetterBench 26.12.1.1 (was 0.6.1). Results open with a
-Host line (CPU, GPUs, memory) above the tables, and **Run benchmark** sits below one **Options** group
-(model file, buses, context, parallel requests). [Run BetterBench](win/DASHBOARD.md#run-betterbench)
-
-**Plugins load on their own.** A profile whose kernel plugin is missing from the package stops before the
-engine starts, and both `serve.ps1` and the desktop app name the plugin and what to do. A leftover
-`RADIANCE_HOME` gets a warning from `serve.ps1`, and the desktop app clears it for the servers it starts.
-The Looper's adapter is found in your model folders by its Hugging Face repository, and `-Fetch` and the
-desktop app's download review fetch it when it is missing. When a model is on this PC but its chat template,
-drafter or sidecar file is not, the download review offers just the missing file. The support guide has a
-new **Plugins** section. [Plugins](win/SUPPORT.md#plugins) · [Feature parity](#feature-parity)
-
-**Plugin updates.** keptn42's radiance-ktq moves from `ktq-2.6.0-r0.6.1` to `ktq-2.9.0-r0.6.10`, built for
-plugin ABI 50: the KTQ kernels and the KTQ architectures behind the Hy4-flash and Ling EXL3 profiles and
-the experimental Qwen4-35B KTQ profile. keptn's own PP2xTP2 relay needs POSIX shared memory, so it is off on
-Windows and a KTQ model refuses `RADIANCE_PIPE_STAGE`. The experimental two-stage pipeline (hugypufy's
-PP2xTP2) takes keptn42's two upstream patches: its token relay carries up to 16 drafted tokens a step
-(was 8), and its Qwen4-35B profile now serves davetha's IQ4R-V4 + DFlash2, the file `qwen4-35b-1card-df2`
-uses, instead of StillDeadcode's IQ8R. [Feature parity](#feature-parity) ·
-[Qwen4-35B pipeline](win/SUPPORT.md#qwen4-35b-a3b-iq4r-v4--dflash2-as-a-2xtp2-pipeline-experimental-opt-in) ·
-[Settings reference](REFERENCE.md)
-
-**ERNIE-5.5 on four cards: start time.** Since 0.4.6 the one-process-a-card ERNIE profile splits every
-routed expert by width, so it is ready in about 80 s (whole experts: about 26 s). The support guide gives
-the setting that brings back whole experts and what it costs: about 9% slower decode. The shipped profiles
-keep the faster decode. [ERNIE-5.5 IQ3R-S](win/SUPPORT.md#ernie-55-flash-preview-iq3r-s-experts--dspark)
-
-**A card that drives your monitors (issue #22).** When Windows' own counters show other programs holding
-memory on a card that the driver's free figure left out (the desktop, a browser), the engine now counts
-that memory too, and on a card that drives a display it always counts it. The KV cache then gets fewer
-full-length sessions instead of the start failing with out of memory, and the log says which figure it used
-and why. A start that still runs out of VRAM names the programs holding the card and what to do.
-`tools\validate-rdna4.ps1` reports now carry every server error line and the latest warnings, and read
-the card's VRAM on non-English Windows. [16 GB cards](#16-gb-cards) ·
-[Check an RX 9060 or 9070](win/rdna4/VALIDATE-RDNA4.md)
-
-**16 GB profiles on a 32 GB PC (issue #23).** `qwen4-35b-1card-16g` and `ornith-1.5-35b-1card-16g` asked
-to pin more system RAM than Windows lets one process pin on a 32 GB PC, so the picture tower or the token
-embedding was refused or moved. They now pin about 10.9 and 10.8 GiB, under the 11.8-12.2 GiB a 32 GB PC
-allows, with a smaller host pool and fewer checkpoints (and no host prefix tier on Qwen4). The profile
-comments give larger settings for 48 GB or more. [16 GB cards](#16-gb-cards) ·
-[Memory](win/MEMORY.md)
-
-**DeepSeek-V4.1: short prompts on four cards, and the Sandbox chat.** On `deepseek41-4card`, every prefill
-step of 3 to 32 tokens added each layer's sum twice, so a short chat prompt could start with a wrong first
-token. Each sum is now reduced once. Four-card answers to short prompts match two-card, and longer prompts
-and decoding are unchanged. Every DeepSeek-V4.1 profile now takes 32,768 tokens of context (it was 4,096),
-so the desktop app's Sandbox chat, whose first request is about 8,600 tokens with its tools, no longer fails
-with a context-length error. The KV cache is small (about 130-200 MiB a card), and on the test machine the
-cards' peak memory stayed where it was. Requests a profile serves at once share about one full-length
-session. `deepseek41-2card-oneproc` prefills slowly: expect about a minute for a Sandbox chat's first
-answer. [DeepSeek-V4.1](win/SUPPORT.md#deepseek-v41-flash-1017-the-stock-ud-iq1_s-container)
-
-**Pipeline rows in Discover.** Discover and Local Models now count a two-stage pipeline profile
-(`flashnext-pp2tp2`, `qwen4-35b-pp2tp2`) as four GPUs, so it no longer shows "2 GPUs" or "Needs more GPU
-memory" on a four-card PC.
-[Qwen4-35B pipeline](win/SUPPORT.md#qwen4-35b-a3b-iq4r-v4--dflash2-as-a-2xtp2-pipeline-experimental-opt-in)
-
-**Clearer guides.** The support guide lists, model by model, where drafting can change a temperature-0
-answer's wording and how to get repeatable text. The first server start after unpacking a release can wait
-about 2 minutes while Windows Defender checks the plugins. Inkling 2 Mini still reasons at effort `none`, so
-send `max_tokens` of 2000 or more. `serve.ps1 -Advise` writes to `Brilliance\advise\<profile>` again. A
-second **Stop …** in the desktop app ends the engine at once. [Known issues](win/SUPPORT.md#known-issues) ·
-[Known limits](win/PREVIEW.md#known-limits)
-
-**Download** `Brilliance-2026.12.13-<sha>-win64.zip` and check its SHA-256 using the
-[installation steps](#2-get-the-package). It is the same download for R9700, RX 9070 and RX 9060 cards.
+**Maintenance Update + Version Control** introduced date versions, saved Desktop profile settings,
+BetterBench 26.12.1.1 and automatic plugin selection. It corrected display-card VRAM accounting and
+16 GB profiles on 32 GB PCs, and fixed short prompts on four cards and Sandbox context for DeepSeek-V4.1.
+[Full changes](https://github.com/adamczhang/Brilliance/releases/tag/v2026.12.13)
 
 ## What's new in 0.4.6
 
@@ -256,7 +246,7 @@ The speed card measures generation on story prompts with 256 greedy tokens, usin
 machine's R9700s at −20% board power, −50 mV and 2518 MHz VRAM. These figures were measured on
 2026-12-11 with Brilliance 0.4.5 on Radiance 2.9.0; the ERNIE-5.5 row on 2026-12-12 with the 0.4.6 code, its
 kernels in the `libr4d_ernie55` plugin; the Hy4-flash row and Ling 3.0 Flash Sante's two-card EXL3 cell on
-2026-12-13 with Brilliance 2026.12.13 (1e02db9a6) and radiance-ktq 2.9.0.
+2026-12-13 with Brilliance 2026.12.13 and radiance-ktq 2.9.0.
 Four-card tests reserved extra VRAM on the test machine's fourth card. † marks a total measured
 on a copy of the profile with more request slots than it ships with (the speed card's "override, not
 shipped"); the shipped profile serves fewer requests at once. Drafters can run
@@ -288,7 +278,7 @@ faster on code or repetitive text.
 
 The Radeon RX 9070 series and the RX 9060 XT 16 GB are a **Preview** ([Requirements](#1-requirements)).
 Each `-16g` profile holds the card to 14 GiB (`gpu-memory-mib: 14336`), counting what the driver and the
-desktop already hold on it, and serves two requests at a shorter context than the 32 GB profile. The
+desktop already hold on it, and requests two slots at a shorter context than the 32 GB profile. The
 figures below were measured on the test machine's R9700s held to 14 GiB by the profile itself, not on a 16 GB
 card. **Tiered** profiles keep the routed experts that don't fit on the card in a pinned host pool and
 read them over PCIe, so they need that system RAM free and generate more slowly than on a 32 GB card.
@@ -298,7 +288,12 @@ Windows lets one process pin about half of RAM less 2.75 GiB, and a load keeps 1
 or more, a larger `host-pool-mib` and a `prefix-cache-mib` in your own copy of a tiered profile keep more
 experts off the drive when the desktop holds part of the card.
 
-If this card also drives your monitors, close GPU-heavy apps; lower `gpu-memory-mib` if loading fails.
+Desktop prefers the matching `-16g` variant on a 16 GB card. When other programs hold VRAM, eligible
+one-card profiles with tiered experts try fewer requests at the full context first, then one request
+at a shorter context, down to 16,384 tokens (or the requested length if smaller). On eligible Qwen4
+and Inkling models the last option is to read experts through fixed-size buffers from the original
+`.rad` file. This can be much slower. Set `weights-disk-tier: false` explicitly to rule it out. If
+there still isn't room, loading stops. Close GPU-heavy apps and try again. The profile isn't rewritten.
 
 | Model | 1 x 16 GB | 2 x 16 GB | Profile |
 |---|---|---|---|
@@ -348,6 +343,53 @@ Stock Linux reference figures were reported on four R9700s at 210 W and −100 m
   0.3.0-alpha.1 was the first public release, 0.3.0 the first stable one.
 - Upstream's own README is kept unchanged as [RADIANCE-README.md](RADIANCE-README.md).
 
+## How it's built
+
+Brilliance has four parts. Each depends only on the parts below it in this list, never on one above.
+
+| Part | What it is | Where |
+| --- | --- | --- |
+| **Windows Desktop App** | The desktop window: finding, loading and switching models, Sandbox chat, Goose agents and BetterBench. It reads what the engine and launcher report and starts models through the same launcher as the command line. It sets no policy of its own. | `win/app/`, `win/dashboard/` |
+| **Plugins** | Separate projects, each in its own folder with the upstream's own layout and an `UPSTREAM.md` naming its source and base. They are DLL plugins (such as KTQ and OpenCast), private source overlays that replace internal kernels (ERNIE, Qwen4), or static extensions (the PP2×TP2 pipeline). A plugin uses the plugin SDK or its declared overlay, never another plugin. | `plugin/<project>/` |
+| **Windows Core** | Everything Brilliance owns on Windows: the platform layer, the HIP device backend, the multi-card collective transport, the host and pinned-memory budget, one process per card, client behaviour in the API server, the plugin SDK check (Brilliance SDK ABI beside Radiance's), the launcher, profiles, packaging, and build wiring. [Windows Core](docs/WINDOWS-CORE.md) | `win/`, `core/ppc/`, `abi/brl_plugin_sdk.h`, parts of `libr4d/` and `core/server/` |
+| **Radiance Core** | Upstream Radiance's portable engine, model architectures, kernels and the Sandbox web client, on upstream's own paths. Windows changes to these files are kept small, and each has a reason and a test. | `core/`, `arch/`, `kernelcommon/`, `lib*/`, `dashboard/` |
+
+### Components by part
+
+| Component | Part | Where |
+| --- | --- | --- |
+| Desktop window (native shell, model discovery, loading, switching, Updates) | Windows Desktop App | `win/app/` |
+| Desktop companion (Sandbox chat, Goose agents, BetterBench, support reports) and its default settings | Windows Desktop App | `win/dashboard/` |
+| KTQ quantization plugins | Plugins (DLL) | `plugin/ktq/` |
+| OpenCast steering | Plugins (DLL) | `plugin/opencast/` |
+| ERNIE 5.5 kernels | Plugins (private overlay) | `plugin/ernie55/` |
+| RadianceQwen4 kernels (opt-in, not used by any packaged profile) | Plugins (private overlay) | `plugin/qwen4/` |
+| Looper recurrent and HC-Cascade modes | Plugins | `plugin/looper/` |
+| PP2×TP2 two-stage pipeline (experimental) | Plugins (static extension) | `plugin/pp2xtp2/` |
+| GPU-RAID0 replica router (record only; the project lives outside this tree) | Plugins (external) | `plugin/gpu-raid0/` |
+| GLM and SpecHub plugins | Plugins (from upstream Radiance) | `plugin/glm/`, `plugin/spechub/` |
+| Windows platform layer (files, processes, services, GPU and system queries) | Windows Core | `win/os/`, `win/compat/`, `win/diag/` |
+| HIP device backend (streams, events, copies and fills, pinned memory, GPU-memory accounting, stall watch, transport binding) | Windows Core | `win/device/` |
+| Multi-card collective transport (host mailbox, resend, setup and binding) | Windows Core | `libr4d/r4d_ar_wide_*`, `libr4d/r4d_ar_seq.h`, `libr4d/r4d_ar_entry.hip`, `libr4d/r4d_mbsec.h` |
+| Host and pinned-memory budget (limits, reservations, refusals) | Windows Core | `win/os/host_budget*`, `win/os/host_probe.h`, `core/device/host_budget.h`, `core/place/host_admit.h`, `win/device/pin_ledger.h` |
+| One process per card (ranks, jobs, recovery, `-Advise`) | Windows Core | `core/ppc/`, `core/engine_ppc.cpp` |
+| Client adapters (Anthropic and OpenAI translation, tool search, limits, shutdown) | Windows Core | seams in `core/server/` |
+| Plugin SDK check (Brilliance SDK ABI 1 beside Radiance ABI 50) | Windows Core | `abi/brl_plugin_sdk.h`, `core/plugin/plugin_abi_check.h`, `win/cmake/RadWindowsPlugin.cmake` |
+| Launcher, downloads and updates | Windows Core | `win/serve.ps1`, `win/app/Brilliance Server.cmd`, `win/libexec/` |
+| Profiles | Windows Core | `win/profiles/` |
+| Build, setup and packaging | Windows Core | `win/cmake/`, `win/build.ps1`, `win/setup.ps1`, `win/package.ps1` |
+| Windows tests and checks | Windows Core | `win/tests/`, `win/tools/` |
+| Engine runtime (scheduler, memory, placement, sampling, text, formats, API server) | Radiance Core | `core/` |
+| Model architectures | Radiance Core | `arch/` |
+| GPU and CPU kernel libraries (RDNA 4 in `libr4d`, apart from the collective transport) | Radiance Core | `kernelcommon/`, `lib*/` |
+| Operator and data contracts | Radiance Core | `abi/` |
+| Sandbox web client | Radiance Core | `dashboard/` |
+
+Taking a new upstream release means replacing upstream's files and each plugin's mapped files, then checking
+Brilliance's small adaptations. A Windows speed or behaviour change goes into one Windows Core component
+behind a tested contract. [Plugins](win/SUPPORT.md#plugins) · [Plugin SDK](docs/PLUGIN.md) ·
+[Memory checks](REFERENCE.md) · [Desktop guide](win/DASHBOARD.md)
+
 ## How you use it
 
 - **Brilliance Desktop App.** Double-click `Brilliance Desktop.exe` to load a model, chat with Goose agents,
@@ -366,7 +408,7 @@ Stock Linux reference figures were reported on four R9700s at 210 W and −100 m
 
 ## Status
 
-This guide covers Brilliance 2026.12.13. Each model's status word (Qualified, Soak-clean, Supported, Preview, Runs, Not run) is in
+This guide covers Brilliance 2026.12.14. Each model's status word (Qualified, Soak-clean, Supported, Preview, Runs, Not run) is in
 [Supported models](#supported-models); what each word means, and every known issue, is in
 [win/SUPPORT.md](win/SUPPORT.md#known-issues). The ones you are most likely to meet:
 
@@ -409,10 +451,10 @@ have answers 404; a missing key or malformed request is refused before any model
 
 ### 2. Get the package
 
-The 2026.12.13 release package is `Brilliance-2026.12.13-<sha>-win64.zip`. For a copy from the
-[v2026.12.13 release page](https://github.com/adamczhang/Brilliance/releases/tag/v2026.12.13), compare
+The 2026.12.14 release package is `Brilliance-2026.12.14-<sha>-win64.zip`. For a copy from the
+[v2026.12.14 release page](https://github.com/adamczhang/Brilliance/releases/tag/v2026.12.14), compare
 `Get-FileHash <zip>` with the `.sha256` beside the ZIP. Unzip it into a short writable folder
-(146 characters maximum, including drive and parents). Nothing else is
+(146 characters maximum, including drive and parents; avoid `!` and `%`). Nothing else is
 installed: no ROCm, no VC++ redistributable. A CPU-only package (`-win64-cpu.zip`) can be
 [built from source](#building-from-source); it is not published.
 
@@ -487,8 +529,8 @@ Every container is on Hugging Face:
 | `qwen3.8-27b-iq4r-l-v4.rad` | [`StillDeadcode/qwen3.8-27b-iqr-v4`](https://huggingface.co/StillDeadcode/qwen3.8-27b-iqr-v4) | 17.42 GiB | `qwen27-preview` |
 | `qwen3.8-27b-iq8r-v4.rad` | the same repository | 27.58 GiB | `qwen27-iq8r-1card`, `qwen27-iq8r-2card` |
 | `qwen3.8-next-flash-iqr-v4.rad` | [`StillDeadcode/qwen3.8-next-flash-iqr-v4`](https://huggingface.co/StillDeadcode/qwen3.8-next-flash-iqr-v4) | 113.32 GiB | `flashnext-4card`, `flashnext-2card`, `flashnext-2card-512k` |
-| `gemma4-31b-a4.rad` | [`keptn/gemma4-31b-a4`](https://huggingface.co/keptn/gemma4-31b-a4) | 19.95 GiB | `gemma4-31b-1card` |
-| `gemma4-12b-i8g.rad` | [`keptn/gemma4-12b-i8g`](https://huggingface.co/keptn/gemma4-12b-i8g) | 13.79 GiB | `gemma4-12b-1card` |
+| `gemma4-31b-a4.rad` | [`keptn/gemma4-31b-a4`](https://huggingface.co/keptn/gemma4-31b-a4) (archived; use a local copy) | 19.95 GiB | `gemma4-31b-1card` |
+| `gemma4-12b-i8g.rad` | [`keptn/gemma4-12b-i8g`](https://huggingface.co/keptn/gemma4-12b-i8g) (archived; use a local copy) | 13.79 GiB | `gemma4-12b-1card` |
 | `qwen3.6-35b-a3b-iq8r.rad` | [`StillDeadcode/qwen3.6-35b-a3b-iq8r`](https://huggingface.co/StillDeadcode/qwen3.6-35b-a3b-iq8r) | 35.04 GiB | `qwen36-35b-2card` |
 | `nemotron-3.5-bolt-e4b-i8g.rad` (drafter included) | [`keptn/nemotron-3.5-bolt-e4b-i8g`](https://huggingface.co/keptn/nemotron-3.5-bolt-e4b-i8g) | 12.85 GiB | `nemotron-bolt-e4b-i8g-1card`, `nemotron-bolt-e4b-i8g-1card-16g` |
 | `nemotron-3.5-bolt-e4b-a4.rad` (drafter included) | [`keptn/nemotron-3.5-bolt-e4b-a4`](https://huggingface.co/keptn/nemotron-3.5-bolt-e4b-a4) | 11.52 GiB | `nemotron-bolt-e4b-a4-1card` |
@@ -509,7 +551,7 @@ Every container is on Hugging Face:
 | `qwen-image-2.1-iq8r.rad` | [`StillDeadcode/radiance-qwen-image-2.1-iq8r`](https://huggingface.co/StillDeadcode/radiance-qwen-image-2.1-iq8r) | 16.13 GiB | `qwen-image-1card` |
 | `ideogram-4.6-dev-iq8r-v4-radiance-2.9.rad` | [`dad-vibes/Ideogram-4.6-dev-IQ8R-V4-Radiance`](https://huggingface.co/dad-vibes/Ideogram-4.6-dev-IQ8R-V4-Radiance/tree/5c5cf6a783a116b7b74f184b01c2113699e29f17) | 23.61 GiB | `ideogram-46-dev-iq8r-v4-1card` |
 | `ltx-2.5-distilled-iq8r.rad` | [`StillDeadcode/radiance-ltx-2.5-distilled-iq8r`](https://huggingface.co/StillDeadcode/radiance-ltx-2.5-distilled-iq8r) (gated: accept its licence with your own account) | 36.86 GiB | `ltx-2.5-1card` |
-| `deepseek-v4.1-flash-1017-ud-iq1_s-dspark-q8_0.rad` | [`dad-vibes/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-rad`](https://huggingface.co/dad-vibes/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-rad) (26 parts to join, as its README says; `-Fetch` does not join them; bakon3's uncensored `deepseek-v4.1-flash-1017-uncensored.rad`, which has the same trunk, also serves) | 257.85 GiB | `deepseek41-4card`, `deepseek41-2card`, `deepseek41-2card-oneproc` |
+| `deepseek-v4.1-flash-1017-ud-iq1_s-dspark-q8_0.rad` | [`dad-vibes/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-rad`](https://huggingface.co/dad-vibes/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-rad) (26 parts; `-Fetch` joins them; bakon3's uncensored `deepseek-v4.1-flash-1017-uncensored.rad`, which has the same trunk, also serves) | 257.85 GiB | `deepseek41-4card`, `deepseek41-2card`, `deepseek41-2card-oneproc` |
 | `hy4-flash-exl3-v3-m300.rad` | [`keptn/hy4-flash-exl3`](https://huggingface.co/keptn/hy4-flash-exl3) | 120.89 GiB | `hy4-2card-m300` |
 | `hy4-flash-exl3-v3-m410.rad` | [`keptn/hy4-flash-exl3`](https://huggingface.co/keptn/hy4-flash-exl3) | 139.88 GiB | `hy4-4card-m410` |
 | `hy4-flash-iqr-v4-u3.rad` | [`keptn/hy4-flash-iqr`](https://huggingface.co/keptn/hy4-flash-iqr) | 128.61 GiB | `hy4-2card` |
@@ -543,6 +585,11 @@ it, with no edit to the profile.
 ```
 
 - It prints the repository, revision, resolved commit, destination and each file's size before a byte moves.
+- Built-in model downloads use a fixed commit, not the repository's changing `main` branch. This includes
+  the MiniCPM5 first test. Recommended profiles use the commit tested with the profile.
+- A `# brilliance-fetch:` line ending in `[archived]` records the original source for a local-only model.
+  Desktop offers no download and `-Fetch` stops before contacting the Hub. Use **Load** with a detected
+  copy or pass the file with `-Model` instead.
 - The destination is `<dir>\<owner>\<repo>`: `<dir>` is `-ModelDir`, else `BRILLIANCE_HF_CACHE`, else
   `%LOCALAPPDATA%\radiance\hf`.
 - Transfers resume, each file is checked against its SHA-256, and a complete copy is reused (also offline).
@@ -553,7 +600,7 @@ SHA-256 checked; `HF_TOKEN` authenticates a gated repository):
 
 ```powershell
 # .\libexec\brilliance\hfget.ps1 <repo-id> <dest-dir> <revision> <file>
-.\libexec\brilliance\hfget.ps1 StillDeadcode/qwen3.8-27b-iqr-v4 D:\models\hf\StillDeadcode\qwen3.8-27b-iqr-v4 main qwen3.8-27b-iq4r-l-v4.rad
+.\libexec\brilliance\hfget.ps1 StillDeadcode/qwen3.8-27b-iqr-v4 D:\models\hf\StillDeadcode\qwen3.8-27b-iqr-v4 e5f1b3ef70741d705a64a28b852acf3fcefcead7 qwen3.8-27b-iq4r-l-v4.rad
 ```
 
 Every profile expects `D:\models\hf\<owner>\<repo>\<file>`. Elsewhere, edit the profile's `model:` line to the
@@ -783,7 +830,7 @@ not in this folder and are never touched. The active and the previous version ar
 are deleted.
 
 **Version names.** Releases after 0.4.6 are named by the day they ship, `YYYY.MM.DD` (for example
-`2026.12.13`, tag `v2026.12.13`, `Brilliance-2026.12.13-<sha>-win64.zip`). `-Update`, the launch notice and
+`2026.12.14`, tag `v2026.12.14`, `Brilliance-2026.12.14-<sha>-win64.zip`). `-Update`, the launch notice and
 the desktop app's Updates page, in 0.4.6 too, rank every such release above 0.4.6 and offer it as newer.
 
 **The folder after an update.** Keep opening the desktop or server launcher from the same folder.
@@ -958,7 +1005,7 @@ Radiance 2.9 features on Windows. Details: [win/SUPPORT.md, "Upstream features"]
 | Windows service (LocalSystem) | **Preview in 0.4.1** ([SERVICE.md](win/SERVICE.md)) |
 | `--ngram-placement ram=DIR` | **Partial**: device tests pass; not run end to end |
 | [Radiance Looper](docs/LOOP.md): looped Flash-Next passes and HC-Cascade for Qwen4 reasoning | **Preview**, as a separate plugin home (`share\radiance-looper`) that a profile with `looper-` options selects. One plugin set a process: a looper profile can't share a process with a stock Qwen4 or Flash-Next profile, and the Sandbox leaves looper profiles out |
-| Plugin SDK, out-of-tree plugins | **Partial**. The ABI 50 SDK is available from a source build. Rebuild plugins compiled against older SDKs. |
+| Plugin SDK, out-of-tree plugins | **Partial**. [Windows SDK ABI 1](docs/PLUGIN.md) (Radiance 50) is available from a source build. Rebuild all older DLLs, even those reporting 50. |
 | New in Radiance 2.4 and 2.6 (rotated 4- and 6-bit KV caches, `kv-host-tokens`, `pool`, Raon-1 mini, disaggregated prefill, `checkpoint-dir`, `prefix-cache-save`, the throughput policy and more) | **Built, not run** on Windows cards |
 | Tensor parallel on 3 and 8 cards ([docs/TP3.md](docs/TP3.md)) | **Not run**: no three-card profile; the test machine has four cards |
 | Streaming KV ([docs/KV-STREAMING.md](docs/KV-STREAMING.md)), LoRA adapters beside the base model, decisions (`/v1/systemone`, `/v1/decisions`), 3-D shapes | **Not run on Windows** |
@@ -1096,6 +1143,11 @@ are theirs; Brilliance adds the Windows port. To support the development of Radi
   [Code000-211/RadianceErnie55](https://github.com/Code000-211/RadianceErnie55), a radiance fork by Code000
   and its contributors, with pull requests by **Pearcenator**, under Apache-2.0; [NOTICE](NOTICE) records
   it. The `ernie55-u21` container is **Changlang1**'s.
+- **The optional Qwen4 kernels** come from [Code000-211/RadianceQwen4](https://github.com/Code000-211/RadianceQwen4)
+  (Apache-2.0). [NOTICE](NOTICE) records the changes in `libr4d_qwen4`.
+- **The optional OpenCast steering plugin** (`opencast` and `ocast_cli.py`) comes from
+  [Code000-211/RadianceOpenCast](https://github.com/Code000-211/RadianceOpenCast) (Apache-2.0, ported
+  from commit `ce0fb9c0`). [NOTICE](NOTICE) records the Windows changes.
 - **The Radiance Looper** comes from [adamczhang/Radiance-Looper](https://github.com/adamczhang/Radiance-Looper)
   (Apache-2.0, ported from commit `51df99a0`), built on Radiance by **StillDeadcode and the radiance
   contributors**. Its adapters are their authors': **alesha-pro**'s

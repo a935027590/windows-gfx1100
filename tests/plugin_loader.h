@@ -6,7 +6,7 @@
 
 #include <cstdlib>
 #include <cstring>
-#include <dlfcn.h>
+#include "../core/plugin/plugin_dlopen.h"
 #include <initializer_list>
 #include <map>
 #include <stdexcept>
@@ -28,7 +28,7 @@ inline LoadedSchemas load_kernel_schemas(
     if (!home) return s;
     for (const char* lib : libs) {
         const std::string path = std::string(home) + "/kernels/" + lib;
-        void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        void* h = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!h) continue;
         auto count = (int (*)(void))dlsym(h, "rad_kernel_schema_count");
         auto at    = (const RadOpSchema* (*)(int))dlsym(h, "rad_kernel_schema_at");
@@ -84,7 +84,7 @@ inline std::map<std::string, const RadOpSchema*> load_raw_schemas(const char* li
     const char* home = std::getenv("RADIANCE_HOME");
     if (!home) return out;
     const std::string path = std::string(home) + "/kernels/" + lib_name;
-    void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* h = rad::plugin_dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!h) return out;
     auto count = (int (*)(void))dlsym(h, "rad_kernel_schema_count");
     auto at    = (const RadOpSchema* (*)(int))dlsym(h, "rad_kernel_schema_at");
@@ -114,7 +114,7 @@ struct KernelPlugin {
 
     bool open(const char* path, bool load_generic = true) {
         if (!path || !*path) return false;
-        handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        handle = rad::plugin_dlopen(path, RTLD_NOW | RTLD_LOCAL);
         if (!handle) return false;
         count = (int (*)())dlsym(handle, "rad_kernel_count");
         at    = (const RadKernelInfo* (*)(int))dlsym(handle, "rad_kernel_at");
@@ -123,7 +123,7 @@ struct KernelPlugin {
             const size_t sl = p.find_last_of('/');
             const std::string gp =
                 (sl == std::string::npos ? std::string() : p.substr(0, sl + 1)) + "libgeneric.so";
-            if ((h_gen = dlopen(gp.c_str(), RTLD_NOW | RTLD_LOCAL))) {
+            if ((h_gen = rad::plugin_dlopen(gp.c_str(), RTLD_NOW | RTLD_LOCAL))) {
                 gen_count = (int (*)())dlsym(h_gen, "rad_kernel_count");
                 gen_at    = (const RadKernelInfo* (*)(int))dlsym(h_gen, "rad_kernel_at");
             }
@@ -151,7 +151,7 @@ struct KernelPlugin {
 
     bool open_raw(const char* path) {
         if (!path || !*path) return false;
-        handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        handle = rad::plugin_dlopen(path, RTLD_NOW | RTLD_LOCAL);
         return handle != nullptr;
     }
 

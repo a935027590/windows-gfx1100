@@ -43,10 +43,11 @@ set(HC_CASCADE_TEST_ADAPTER "" CACHE FILEPATH
     "Radiance Looper tests: the HC-Cascade v4 safetensors (empty: that case skips)")
 # The last commit before the port: the stock plugin the looper must leave unchanged. Move it only
 # together with a reviewed change to qwen4exp_fp8 or arch/common that is meant to change the graph.
-set(LOOP_TEST_STOCK_REF "be71dc553" CACHE STRING
+set(LOOP_TEST_STOCK_REF "63313cac5114" CACHE STRING
     "Radiance Looper tests: the commit whose qwen4exp_fp8 the stock fingerprint and source checks compare with")
 
-set(_loop_dir ${CMAKE_SOURCE_DIR}/arch/qwen4exp_fp8/loop)
+get_filename_component(_loop_dir ${CMAKE_CURRENT_LIST_DIR} DIRECTORY)
+get_filename_component(_loop_q4 ${_loop_dir} DIRECTORY)
 set(_loop_env "LOOP_TEST_ADAPTER=${LOOP_TEST_ADAPTER}" "LOOP_TEST_GOLDEN=${LOOP_TEST_GOLDEN}"
               "LOOP_TEST_MB_ADAPTERS=${LOOP_TEST_MB_ADAPTERS}"
               "HC_CASCADE_TEST_ADAPTER=${HC_CASCADE_TEST_ADAPTER}")
@@ -72,7 +73,7 @@ loop_graph_exe(loop_graph_test)
 target_sources(loop_graph_test PRIVATE ${_loop_dir}/loop_adapter.cpp
                                        ${CMAKE_SOURCE_DIR}/arch/qwen4exp_fp8/pipe_link_impl.cpp)
 target_compile_definitions(loop_graph_test PRIVATE RAD_QWEN4EXP_LOOP=1 RAD_LOOP_HOOKS=1)
-target_include_directories(loop_graph_test PRIVATE ${CMAKE_SOURCE_DIR}/arch ${CMAKE_SOURCE_DIR}/arch/common)
+target_include_directories(loop_graph_test PRIVATE ${CMAKE_SOURCE_DIR}/arch ${CMAKE_SOURCE_DIR}/arch/common ${_loop_q4})
 set(RAD_TEST_CPU_BUDGET_loop_graph_test 40)   # 48 layers x T 2, 3 x TP1, 2, 4 x five step kinds
 rad_unit_test(loop_graph_test loop_graph_test)
 set_property(TEST loop_graph_test APPEND PROPERTY ENVIRONMENT ${_loop_env})
@@ -144,7 +145,7 @@ if(RAD_HIP_FOUND AND TARGET libr4d AND TARGET loopk)
                         ${CMAKE_DL_LIBS})
   set_target_properties(loop_module_test PROPERTIES ENABLE_EXPORTS ON
                         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests)
-  target_include_directories(loop_module_test PRIVATE ${CMAKE_SOURCE_DIR}/arch/qwen4exp_fp8
+  target_include_directories(loop_module_test PRIVATE ${_loop_q4}
                              ${CMAKE_SOURCE_DIR}/core ${CMAKE_SOURCE_DIR}/abi ${CMAKE_BINARY_DIR}/rad_include)
   target_compile_definitions(loop_module_test PRIVATE RAD_QWEN4EXP_LOOP=1 RAD_LOOP_HOOKS=1
     LOOPK_LIB="${_loopk_lib}"

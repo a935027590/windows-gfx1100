@@ -426,6 +426,41 @@ class DashboardFixture(unittest.TestCase):
 
 
 class DashboardDiscoverTests(DashboardFixture):
+    def test_archived_source_needs_a_local_copy(self):
+        note = "Not downloadable: the source repository is archived. Use a local copy."
+        for name in ("gemma4-12b-1card", "gemma4-31b-1card"):
+            with self.subTest(profile=name):
+                source = (Path(__file__).resolve().parents[1] / f"profiles/{name}.yaml").read_text(encoding="utf-8")
+                profile_path = self.root / f"package/profiles/{name}.yaml"
+                profile_path.write_text(source.replace("D:/models/hf/", "absent/"), encoding="utf-8")
+                profiles = self.app.catalog_view()["profiles"]
+                item = next(item for item in profiles if item["profile"] == name)
+                self.assertIsNone(item["entries"][0]["detected"])
+                model = item["downloads"][0]
+                self.assertEqual(model["unavailable"], note)
+                repo = normalize(entry(model["repo"], [model["file"]]))
+                action = describe(repo, profiles, PLUGINS, CARDS)["action"]
+                self.assertIsNone(action["mode"])
+                self.assertTrue(action["unavailable"])
+                self.assertEqual(action["reason"], note)
+                body = {"profile": name}
+                with patch.object(self.app, "download_sizes") as sizes, self.assertRaises(ValueError) as error:
+                    self.app.review_download(self.app.launch_options(body), resolve_sizes=True)
+                self.assertEqual(str(error.exception), note)
+                sizes.assert_not_called()
+
+                local = self.root / "store" / model["repo"] / model["file"]
+                local.parent.mkdir(parents=True)
+                local.touch()
+                action = describe(repo, self.app.catalog_view()["profiles"], PLUGINS, CARDS)["action"]
+                self.assertEqual((action["mode"], action["profile"], action["detected"]), ("profile", name, True))
+                with patch.object(self.app, "stage", "idle"), patch.object(self.app, "launch") as launcher:
+                    self.app.start(body)
+                    self.app.worker.join()
+                    args = launcher.call_args.args[0]
+                    self.assertNotIn("-Fetch", args)
+                    self.assertEqual(Path(args[args.index("-Model") + 1]), local)
+
     def community_row(self):
         view = self.app.discover()
         rows = [row for key in ("downloads", "likes") for row in view["lists"][key]]

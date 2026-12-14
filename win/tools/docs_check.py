@@ -107,6 +107,9 @@ PACKAGE_FILES = {
     "share/radiance-looper": None,
     # ERNIE-5.5's plugin home (plugin/ernie55): libr4d_ernie55, from the build.
     "share/radiance-ernie55": None,
+    # RadianceQwen4's plugin home (plugin/qwen4): libr4d_qwen4, from the build.
+    "share/radiance-qwen4": None,
+    "share/radiance-opencast": None,
     "profiles": "win/profiles",
     "bin": None,
     "tools": None,
@@ -265,7 +268,7 @@ def check_tick(root, doc, n, tok, rep):
         return
     if t.startswith("share/radiance/") and not t.startswith("share/radiance/recipes"):
         return
-    if t.startswith("share/radiance-looper/") or t.startswith("share/radiance-ernie55/"):
+    if t.startswith(("share/radiance-looper/", "share/radiance-ernie55/", "share/radiance-qwen4/", "share/radiance-opencast/")):
         return
     if t.startswith("share/radiance/recipes/"):
         # The build installs data/recipes as share/radiance/recipes (win/cmake/RadWindows.cmake),

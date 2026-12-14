@@ -4,34 +4,6 @@ cmake_minimum_required(VERSION 3.21)
 project(radiance VERSION 2.9.0 LANGUAGES C CXX)
 # Brilliance: everything the Windows build does differently lives in win/.
 if(WIN32)
-  # Clang's prefix maps cover debug locations and source macros, including HIP device
-  # compilation. Apply them before RadWindows creates targets. Clang can see either
-  # spelling of a Windows path, so supply both. Map nested roots after the source root.
-  function(brl_build_path_map root destination)
-    if(root)
-      file(TO_CMAKE_PATH "${root}" _path)
-      string(REGEX REPLACE "/+$" "" _path "${_path}")
-      string(REPLACE "/" "\\" _native "${_path}")
-      set(_compile "$<COMPILE_LANGUAGE:C,CXX,HIP>")
-      set(_test_source "$<BOOL:$<TARGET_PROPERTY:BRL_TEST_SOURCE_PATH>>")
-      foreach(_spelling "${_path}" "${_native}")
-        add_compile_options(
-          "$<$<AND:${_compile},$<NOT:${_test_source}>>:-ffile-prefix-map=${_spelling}=${destination}>"
-          "$<$<AND:${_compile},${_test_source}>:-fdebug-prefix-map=${_spelling}=${destination}>")
-      endforeach()
-    endif()
-  endfunction()
-  brl_build_path_map("${CMAKE_CURRENT_SOURCE_DIR}" "/brilliance/src")
-  brl_build_path_map("${CMAKE_CURRENT_BINARY_DIR}" "/brilliance/build")
-  brl_build_path_map("$ENV{HIP_PATH}" "/brilliance/rocm")
-  brl_build_path_map("$ENV{BRILLIANCE_FFMPEG_ROOT}" "/brilliance/ffmpeg")
-  brl_build_path_map("$ENV{VCToolsInstallDir}" "/brilliance/msvc")
-  add_compile_options(
-    "$<$<COMPILE_LANGUAGE:C,CXX,HIP>:-fdebug-compilation-dir=/brilliance/build>"
-    "$<$<COMPILE_LANGUAGE:C,CXX,HIP>:-gno-codeview-command-line>")
-  # Keep the PDB beside the binary for local debugging and record only its filename
-  # in the PE. The portable package uses its link map for stack resolution.
-  add_link_options("LINKER:/PDBALTPATH:%_PDB%")
   include(${CMAKE_CURRENT_SOURCE_DIR}/win/cmake/RadWindows.cmake)
 endif()
 
@@ -479,25 +451,12 @@ add_subdirectory(arch)
 add_subdirectory(plugin/spechub)
 # glm: GLM-5.3-Flash's own fused kernels, ops only glm5next issues where a library declares them.
 add_subdirectory(plugin/glm)
-# ktq: KTQ / EXL3-V3 trellis kernels (ktqi), vendored from keptn42's radiance-ktq; the routed experts
-# of keptn's Hy4-flash EXL3 containers under Brilliance's own hyv4flash (rad_block_moe_q.h, format 15).
-add_subdirectory(plugin/ktq)
-# The Radiance Looper as a standalone plugin home, radiance_home_looper (plugin/looper, docs/LOOP.md).
-add_subdirectory(plugin/looper)
-# libr4d_ernie55: ERNIE-5.5's kernel library from RadianceErnie55, kept apart from libr4d so the fork's
-# updates merge in place (plugin/ernie55/UPSTREAM.md). RDNA4 only; it skips itself on other targets.
-if(RAD_HIP_FOUND)
-  add_subdirectory(plugin/ernie55/libr4d_ernie55)
-endif()
+include(win/cmake/BrillianceProjects.cmake)
+brl_add_projects()
 add_subdirectory(tools)
 if(RAD_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
-  if(WIN32)
-    # These uninstalled tests use __FILE__ as an actual path to source-tree fixtures.
-    set_property(TARGET rad_suite_format rad_suite_e2e rad_suite_text
-                 PROPERTY BRL_TEST_SOURCE_PATH ON)
-  endif()
 endif()
 
 # ---------------------------------------------------------------- the installed package
@@ -528,6 +487,10 @@ if(NOT RAD_ABI_VERSION)
   message(FATAL_ERROR
     "could not read RAD_ABI_VERSION out of abi/rad_abi.h; the package config cannot state the "
     "plugin compatibility it is built for without it.")
+endif()
+
+if(WIN32)
+  brl_plugin_epoch(BRILLIANCE_PLUGIN_ABI_VERSION)
 endif()
 
 include(CMakePackageConfigHelpers)

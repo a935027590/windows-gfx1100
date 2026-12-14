@@ -14,6 +14,10 @@
 #   shard-trunk: on, shard-attn: on
 #                                 what drafting off chooses; pinned, so every rank declares the same program
 #                                 and drafting on and off sum the trunk in the same order.
+#   max-model-len: 32768          one request of up to 32,768 tokens (16,384 before 2026-12-13), so a Desktop
+#                                 Sandbox chat has room after Goose's ~9K of instructions and tools. The bf16
+#                                 KV cache grows about 7.8 KiB a token a card (+125 MiB at 32K); the planner
+#                                 takes it from the experts' share of each card.
 #   host-pool-mib: 20480          5 GiB a rank: the experts that do not fit the card plus the pinned token
 #                                 embedding; the job pins about 33.5 GiB with the loader's own staging.
 #   expert-ram-mib: 0, weights-disk-tier: false
@@ -66,7 +70,7 @@ models:
     weights-disk-tier: false
     expert-ram-mib: 0
     max-num-seqs: 1
-    max-model-len: 16384
+    max-model-len: 32768
     max-num-batched-tokens: 2048
     override-chat-template: D:/models/hf/gostar77/ernie-5.5-flash-iq8r-dspark-radiance/ernie55-chat-template.jinja
     # brilliance-fetch-template: gostar77/ernie-5.5-flash-iq8r-dspark-radiance c5ed006bd22b94e3162513807f0399b931117da0 ernie55-chat-template.jinja

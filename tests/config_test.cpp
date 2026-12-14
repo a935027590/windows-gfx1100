@@ -792,6 +792,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--reasoning-effort-budgets", { R"({"low":{"min-tokens":32,"max-tokens":256}})" } },
         { "--thinking-token-budget", { "128" } },
         { "--defer-think-grammar", { "off" } },
+        { "--grammar-mask-limit", { "160" } },
         { "--tier-restore", { "async" } },
         { "--typical-p", { "0.9" } }, { "--presence-penalty", { "0.5" } },
         { "--frequency-penalty", { "0.5" } }, { "--repetition-penalty", { "1.1" } },
@@ -2361,6 +2362,20 @@ TEST(defer_think_grammar_config_flag) {
     CHECK_EQ(parse({ "--defer-think-grammar", "on" }, &c), RAD_OK);
     CHECK(c.defer_think_grammar);
     CHECK_EQ(parse_fresh({ "--defer-think-grammar", "maybe" }), RAD_E_INVAL);
+}
+
+/* Brilliance (issue #26): --grammar-mask-limit, upstream's fixed 64 MiB precomputed-mask limit as a
+ * setting, from the default to the measured ceiling. */
+TEST(grammar_mask_limit_config_flag) {
+    Config c;
+    CHECK_EQ(c.grammar_mask_limit, 64);
+    CHECK_EQ(parse({ "--grammar-mask-limit", "160" }, &c), RAD_OK);
+    CHECK_EQ(c.grammar_mask_limit, 160);
+    CHECK_EQ(parse({ "--grammar-mask-limit", "256" }, &c), RAD_OK);
+    CHECK_EQ(c.grammar_mask_limit, 256);
+    CHECK_EQ(parse_fresh({ "--grammar-mask-limit", "63" }), RAD_E_INVAL);
+    CHECK_EQ(parse_fresh({ "--grammar-mask-limit", "257" }), RAD_E_INVAL);
+    CHECK_EQ(parse_fresh({ "--grammar-mask-limit", "lots" }), RAD_E_INVAL);
 }
 
 RAD_TEST_MAIN()

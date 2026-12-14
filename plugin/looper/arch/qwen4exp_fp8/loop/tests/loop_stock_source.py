@@ -239,6 +239,10 @@ def main():
     if not entry:
         print("the stock qwen4exp_fp8 target's compile command is not in", db)
         return 77
+    private = os.path.normcase(os.path.join(root, "plugin", "looper"))
+    if private in os.path.normcase(cmdline):
+        print("the stock qwen4exp_fp8 compile command references", private)
+        return 1
     args = entry.get("arguments") or (win_split(entry["command"]) if os.name == "nt"
                                       else shlex.split(entry["command"]))
     # Drop the output and the source: -o X, -c, and the file itself.

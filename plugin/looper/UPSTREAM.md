@@ -1,5 +1,8 @@
 # Radiance-Looper
 
+The source pin below describes upstream, not DLL compatibility. Rebuild Windows plugins with
+the matching [Brilliance SDK ABI 1](../../win/PLUGINS.md) on Radiance ABI 50.
+
 - Upstream: adamczhang/Radiance-Looper, https://github.com/adamczhang/Radiance-Looper (Apache-2.0, a
   fork of radiance). Modes: alesha-pro's recurrent two-pass adapter on Qwen3.8-Flash-Next
   (`looper-mode: flash-next`, MIT adapter) and 0xBakeer's HC-Cascade v4.0 on Qwen4-35B-A3B
@@ -21,18 +24,19 @@ option; a server without it loads exactly the stock plugins.
 ## File map (upstream path -> path here)
 
     plugin/loopk/                      -> plugin/looper/loopk/
-    arch/qwen4exp_fp8/loop/*           -> arch/qwen4exp_fp8/loop/  (the fork's path)
+    arch/qwen4exp_fp8/loop/*           -> plugin/looper/arch/qwen4exp_fp8/loop/  (including tests/)
     arch/common/rad_loop_hook.h        -> arch/common/rad_loop_hook.h  (the fork's path)
     hook sites in arch/common/rad_block_moe_q.h, rad_block_attn_gated_q.h, rad_block_gdn_q.h and
       arch/qwen4exp_fp8/qwen4exp_fp8.cpp -> the same files
 
-`arch/qwen4exp_fp8/loop/` and `rad_loop_hook.h` stay at the fork's paths: the stock
-`qwen4exp_fp8.cpp` and the shared blocks include them on every build, so moving them here would make
-the stock plugin depend on this folder. loopk's own file header lines still name the upstream path
-(`plugin/loopk/...`); they are upstream's text.
+Only `looper_types.inc.h` and `looper_glue.inc.h` remain in the stock `arch/qwen4exp_fp8/loop/`.
+The architecture includes them unconditionally, but both are empty unless `RAD_QWEN4EXP_LOOP` is set.
+The enabled architecture and its graph and module tests get `plugin/looper/arch/qwen4exp_fp8` as a
+private include root. Neither the stock plugin nor the two stock graph builds get that root. The
+shared blocks still need `rad_loop_hook.h` for the stock expansions of their inline hook sites.
 
-Brilliance's own: `CMakeLists.txt` (this folder), this file, `arch/qwen4exp_fp8/loop/looper_types.inc.h`,
-`arch/qwen4exp_fp8/loop/looper_glue.inc.h`, and the tests `loop_fingerprint.py` (the Windows port of
+Brilliance's own: `CMakeLists.txt` (this folder), this file, the two stock seams, the private
+`looper_impl.inc.h`, and the tests `loop_fingerprint.py` (the Windows port of
 upstream's `loop_fingerprint.sh`), `loop_stock_source.py` and `loop_stock_home.py`.
 Not taken: upstream's `tests/arch_test_stream_stubs.cpp` and `loop_fingerprint.sh`.
 
@@ -57,7 +61,10 @@ Taken unchanged at the port: `loopk/` (all six files), `loop_adapter.cpp`, `loop
   plugins keep their bytes and line numbers (tests loop_stock_source, loop_graph_fingerprint,
   loop_stock_home).
 - The looper build refuses a Qwen4 model that sets no looper-mode and no looper environment, refuses
-  RADIANCE_PIPE_STAGE, and turns the TP2 host pipe off while the loop is on (looper_glue.inc.h).
+  RADIANCE_PIPE_STAGE, and turns the TP2 host pipe off while the loop is on (looper_impl.inc.h).
+- tests/loop_module_test.cpp and tests/loopk_v4_test.cpp use the targets' private `core` include
+  root for `plugin/plugin_dlopen.h` instead of climbing out of the architecture tree. On Windows
+  only, both tests use unbuffered stdout: the UCRT rejects a zero-sized line buffer at startup.
 - loop_qwen4exp.inc.h: the missing-kernel message names `kernels\loopk.dll` of the looper home.
 - The `RADIANCE_DRAFTER=mtp` benchmark switch is left out.
 - tests/loop_tests.cmake: Brilliance's test registration (the three stock tests above, the Windows

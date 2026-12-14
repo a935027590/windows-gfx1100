@@ -29,7 +29,7 @@
 
 #include "loop/loop_adapter.h"
 
-#include <dlfcn.h>
+#include "plugin/plugin_dlopen.h"
 #include <unistd.h>
 
 #include <algorithm>
@@ -123,7 +123,7 @@ struct Plugin {
     int (*count)() = nullptr;
     const RadKernelInfo* (*at)(int) = nullptr;
     bool open(const char* path) {
-        handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        handle = rad::plugin_dlopen(path, RTLD_NOW | RTLD_LOCAL);
         if (!handle) { fprintf(stderr, "dlopen %s: %s\n", path, dlerror()); return false; }
         count = (int (*)())dlsym(handle, "rad_kernel_count");
         at = (const RadKernelInfo* (*)(int))dlsym(handle, "rad_kernel_at");
@@ -1083,7 +1083,11 @@ void test_wide_forms() {
 }  /* namespace */
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    setvbuf(stdout, nullptr, _IONBF, 0);
+#else
     setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
     Ctx c;
     c.gold = argc > 1 ? argv[1] : env_or("LOOP_TEST_GOLDEN", LOOP_TEST_GOLDEN_DEFAULT);
     const std::string adapter = env_or("LOOP_TEST_ADAPTER", LOOP_TEST_ADAPTER_DEFAULT);

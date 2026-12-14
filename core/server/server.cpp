@@ -1172,7 +1172,7 @@ bool Server::pump(std::vector<Generation>& gens, const OaiRequest& r) {
 UsageOut Server::usage_of(const OaiRequest& r, const std::vector<Generation>& gens) {
     UsageOut u;
     for (const auto& p : r.prompts) u.prompt += (int64_t)p.tokens.size();
-    if (r.sp.reasoning.known()) u.reasoning = 0;
+    if (r.sp.reasoning.countable()) u.reasoning = 0;
     for (const auto& g : gens) {
         u.completion += g.sink->n_produced();
         if (g.prompt_index * r.n == g.index) u.cached += g.sink->n_cached();

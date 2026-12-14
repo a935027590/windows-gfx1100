@@ -2,6 +2,10 @@
 # brl_windows_finalize (win/cmake/RadWindows.cmake) when tests are built, once radiance exists.
 # They use the tree's harness (tests/rad_test.h) and run under ctest with the unit label.
 
+add_test(NAME package_inventory_test COMMAND ${CMAKE_COMMAND} -DBRL_BUILD=${CMAKE_BINARY_DIR}
+         -P "${CMAKE_CURRENT_SOURCE_DIR}/package_inventory_test.cmake")
+set_tests_properties(package_inventory_test PROPERTIES LABELS unit)
+
 # radiance as a Windows service, without the Service Control Manager (win/SERVICE.md): the command
 # line, the control handler and stop pump, and radiance.exe --service run from a console, on the
 # host backend with no card and no model.
@@ -42,6 +46,15 @@ add_test(NAME serve_launcher_test
                  -File "${CMAKE_CURRENT_SOURCE_DIR}/serve_launcher_test.ps1" -Exe "$<TARGET_FILE:radiance>")
 set_tests_properties(serve_launcher_test PROPERTIES LABELS unit TIMEOUT 300
   ENVIRONMENT "BRILLIANCE_SERVE_TEST_DEVICES=0:33:1,1:6:0,2:3:0,3:9:0,4:32:0;HIP_VISIBLE_DEVICES=-1")
+
+# win\tools\serve-bg.ps1 refuses a bin, profile or log path holding '!' or '%' (cmd /v:on would expand
+# it) before anything starts, in the words the Desktop maps; a plain folder passes the check. A CPU
+# stand-in, never started; no card.
+add_test(NAME serve_bg_path_test
+         COMMAND powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+                 -File "${CMAKE_CURRENT_SOURCE_DIR}/serve_bg_path_test.ps1")
+set_tests_properties(serve_bg_path_test PROPERTIES LABELS unit TIMEOUT 120
+  ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
 
 # win\serve.ps1's card probe with its time limit: a stand-in probe (BRILLIANCE_SERVE_TEST_HIP_PROBE)
 # that answers, and one that stalls past BRILLIANCE_SERVE_HIP_TIMEOUT_S, which stops the launch with
@@ -157,6 +170,15 @@ endif()
 
 set(RAD_PYTHON3 "${BRL_TEST_PYTHON}")
 if(RAD_PYTHON3)
+  add_test(NAME upstream_inventory_test
+           COMMAND ${RAD_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/upstream_inventory_test.py)
+  set_tests_properties(upstream_inventory_test PROPERTIES LABELS unit TIMEOUT 60 SKIP_RETURN_CODE 77)
+  # Kept CMake files, scripts and the configure-time overlay review read nothing the public source
+  # snapshot leaves out (make-snapshot.py's EXCLUDE), and the shipped ledger names none of it.
+  # Private tree only: it skips in the public snapshot, which carries no exclusion list.
+  add_test(NAME public_tree_test
+           COMMAND ${RAD_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/public_tree_test.py)
+  set_tests_properties(public_tree_test PROPERTIES LABELS unit TIMEOUT 120 SKIP_RETURN_CODE 77)
   add_test(NAME sandbox_profile_test
            COMMAND ${RAD_PYTHON3} -I ${CMAKE_SOURCE_DIR}/win/tools/sandbox_profile.py check)
   set_tests_properties(sandbox_profile_test PROPERTIES LABELS unit TIMEOUT 60)
@@ -254,6 +276,15 @@ if(RAD_PYTHON3)
     set_tests_properties(${test} PROPERTIES LABELS unit TIMEOUT 120
       ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
   endforeach()
+  add_test(NAME dashboard_host_memory_test COMMAND ${RAD_PYTHON3} -B dashboard_host_memory_test.py)
+  set_tests_properties(dashboard_host_memory_test PROPERTIES LABELS unit TIMEOUT 120
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
+  # Desktop density over the checkout's own profiles: a title and family label for every profile, and in
+  # the page (browser arm with BRILLIANCE_COMPOSER_TEST_CHROME) family groups, the pipeline command, short
+  # buttons, the scan line, glossary marks and History's titles and load-and-continue.
+  add_test(NAME dashboard_density_test COMMAND ${RAD_PYTHON3} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/dashboard_density_test.py)
+  set_tests_properties(dashboard_density_test PROPERTIES LABELS unit TIMEOUT 120
+    ENVIRONMENT "RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
   # The Desktop's catalog, launch options, download review (a missing model, or only its Looper adapter,
   # drafter, weight sidecar or chat template), its starts of serve.ps1 and its environment, against temporary
   # packages. Named desktop_dashboard_test: the engine's own server test is dashboard_test (tests\).
@@ -310,7 +341,8 @@ set_tests_properties(gate_lib_test PROPERTIES LABELS unit TIMEOUT 120)
 # and is clamped to the shared-memory budget's figure, never raises it. Pure arithmetic on a budget
 # the test hands in; no card, no HIP.
 add_executable(pin_limit_test pin_limit_test.cpp)
-target_include_directories(pin_limit_test PRIVATE "${CMAKE_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/win/device")
+target_include_directories(pin_limit_test PRIVATE "${CMAKE_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/win/device"
+                           "${CMAKE_SOURCE_DIR}/core")
 target_compile_features(pin_limit_test PRIVATE cxx_std_20)
 set_target_properties(pin_limit_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME pin_limit_test COMMAND pin_limit_test)
@@ -319,6 +351,36 @@ set_tests_properties(pin_limit_test PROPERTIES
   SKIP_RETURN_CODE 77
   TIMEOUT 60
   ENVIRONMENT "HIP_VISIBLE_DEVICES=-1;RAD_TEST_STRICT=1;RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
+
+function(brl_budget_test name source)
+  add_executable(${name} "${source}")
+  target_include_directories(${name} PRIVATE "${CMAKE_SOURCE_DIR}/tests" "${CMAKE_SOURCE_DIR}/core")
+  target_compile_features(${name} PRIVATE cxx_std_20)
+  add_test(NAME ${name} COMMAND ${name})
+  set_tests_properties(${name} PROPERTIES LABELS unit TIMEOUT 60
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/tests/fixtures/host_budget"
+    ENVIRONMENT "HIP_VISIBLE_DEVICES=-1;RAD_TEST_STRICT=1;RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
+endfunction()
+
+brl_budget_test(host_budget_legacy_test host_budget_legacy_test.cpp)
+target_compile_definitions(host_budget_legacy_test PRIVATE BRL_HOST_BUDGET_TEST)
+target_link_libraries(host_budget_legacy_test PRIVATE rad_json)
+
+brl_budget_test(host_budget_test host_budget_test.cpp)
+if(BRL_TEST_PYTHON)
+  add_test(NAME host_budget_messages_test COMMAND "${BRL_TEST_PYTHON}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/host_budget_messages_test.py" $<TARGET_FILE:host_budget_test>)
+  set_tests_properties(host_budget_messages_test PROPERTIES LABELS unit TIMEOUT 60)
+endif()
+
+brl_budget_test(host_budget_oracle_test host_budget_oracle_test.cpp)
+target_compile_definitions(host_budget_oracle_test PRIVATE BRL_HOST_BUDGET_TEST)
+if(CMAKE_GENERATOR STREQUAL "Ninja")
+  add_test(NAME host_budget_isolation_test COMMAND ${CMAKE_COMMAND}
+    "-DNINJA=${CMAKE_MAKE_PROGRAM}" "-DBUILD=${CMAKE_BINARY_DIR}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/host_budget_isolation.cmake")
+  set_tests_properties(host_budget_isolation_test PROPERTIES LABELS unit TIMEOUT 60)
+endif()
 
 # A Windows job object's memory limit (win/os/job_limit.h, GitHub issue #1): the verdict and the
 # messages on handed-in figures, then os::job_memory_limit() on a real job this test process joins
@@ -332,6 +394,30 @@ set_tests_properties(job_limit_test PROPERTIES
   LABELS unit
   SKIP_RETURN_CODE 77
   TIMEOUT 60
+  ENVIRONMENT "HIP_VISIBLE_DEVICES=-1;RAD_TEST_STRICT=1;RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
+
+add_executable(transport_binding_test transport_binding_test.cpp)
+target_include_directories(transport_binding_test PRIVATE "${CMAKE_SOURCE_DIR}/tests")
+target_link_libraries(transport_binding_test PRIVATE rad_core)
+target_compile_features(transport_binding_test PRIVATE cxx_std_20)
+set_target_properties(transport_binding_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+function(brl_transport_fixture name id output)
+  set(target "transport_fixture_${name}")
+  add_library(${target} MODULE transport_fixture.cpp)
+  target_link_libraries(${target} PRIVATE rad_abi)
+  target_compile_definitions(${target} PRIVATE FIXTURE_NAME="${name}" FIXTURE_ID=${id})
+  set_target_properties(${target} PROPERTIES PREFIX "" OUTPUT_NAME "${output}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/transport/${name}")
+  target_compile_definitions(transport_binding_test PRIVATE ${name}_DLL="$<TARGET_FILE:${target}>")
+  add_dependencies(transport_binding_test ${target})
+endfunction()
+brl_transport_fixture(BROKEN 0 libr4d)
+brl_transport_fixture(FULL 1 libr4d)
+brl_transport_fixture(PARTIAL 2 libr4d)
+brl_transport_fixture(PRIVATE 3 libr4d_private)
+brl_transport_fixture(REFERENCE 4 libref)
+add_test(NAME transport_binding_test COMMAND transport_binding_test)
+set_tests_properties(transport_binding_test PROPERTIES LABELS unit TIMEOUT 60
   ENVIRONMENT "HIP_VISIBLE_DEVICES=-1;RAD_TEST_STRICT=1;RAD_TEST_TMPDIR=${CMAKE_BINARY_DIR}/tmp")
 
 # The native HIP backend's stall watch (win/device/stall_watch.h): a long step whose progress

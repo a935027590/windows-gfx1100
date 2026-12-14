@@ -219,6 +219,9 @@ struct MoeQKTQ {
         int64_t shared_lo = 0, shared_hi = 0;
         /* Unsharded shared intermediate width per part when shared_lo/shared_hi span a slice. */
         int64_t n_ff_shared_all = 0;
+        /* Routed-row threshold (rows * top_k) from which the shared arm's first stage runs ahead
+         * of a trellis routed gate_up (format 11 or 15). Default 100; <= 0 disables sh_first. */
+        int64_t sh_first_rows = 100;
         int     norm_topk    = 1;   /* renormalise the kept routing weights to sum to one */
         /* GLM routing (GlmRouter): sigmoid scores with a correction bias, top-k, `route_scale` on
          * the kept weights, which are then f32 in `ew`. */
@@ -412,6 +415,8 @@ struct MoeQKTQ {
         rad_buf sout    = 0;   /* [max_tok, n_embd]           bf16 */
         rad_buf sgate   = 0;   /* [max_tok, 1]                bf16 */
         KtqAqBuf* aq    = nullptr; /* optional shared KTQ AQ row buffer for KTQ shared experts */
+        const KtqAq* aq_in = nullptr; /* optional caller KtqAq site on w.h.x for KTQ op_sh_gu */
+        int     aq_in_plane = 0;   /* plane index inside w.aq_in for op_sh_gu */
     };
 
     /* Checkpoint names. `experts` is a prefix ("....mlp.experts") from which per-expert names are
@@ -2322,7 +2327,7 @@ inline int MoeQKTQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
                                                RAD_SHARD_ROW, grp_layer(l), 2, sh_parts, &wt_sh_gu,
                                                g.world, sh_lo, sh_hi, sh_tot));
             op_sh_gu = decl_ktq_proj(b, c.rows, 2 * c.n_ff_shared, g.n_embd, g.dtype,
-                                      wt_sh_gu, w.h.x, w.sgu);
+                                      wt_sh_gu, w.h.x, w.sgu, w.aq_in, w.aq_in_plane);
             if (!op_sh_gu) return RAD_E_INVAL;
         } else {
             Geom sh_gu_g = g;
@@ -2650,8 +2655,12 @@ inline void MoeQKTQ::shared_up(RadCtx* c_, int64_t T, int64_t r0, int64_t rows,
                     RAD_W(sh_gate_up.ws), brow_slice(w.sff.cq(), r0, rows, c.n_ff_shared),
                     brow_slice(w.sff.cs(), r0, rows, c.n_ff_shared / RAD_SCALE_GROUP),
                     gq_sh.want_x ? brow_slice(w.sff.x, r0, rows, c.n_ff_shared) : RAD_NONE);
-    else if (sh_gu_ktq)
-        issue_ktq_proj_rows(c_, op_sh_gu, rows, r0, wt_sh_gu, w.h.x, g.n_embd, w.sgu, 2 * c.n_ff_shared);
+    else if (sh_gu_ktq) {
+        const KtqAq* aq_gu = (w.aq_in && w.aq_in->op && wt_sh_gu.is_ktqi &&
+                              w.aq_in->takes(rows)) ? w.aq_in : nullptr;
+        issue_ktq_proj_rows(c_, op_sh_gu, rows, r0, wt_sh_gu, w.h.x, g.n_embd, w.sgu,
+                            2 * c.n_ff_shared, aq_gu);
+    }
     else
         sh_gate_up.step(c_, w.h, w.sgu, T, r0, rows);
 }
@@ -2762,9 +2771,9 @@ inline void MoeQKTQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool 
      * compute-bound at such heights, and with the arm beside it the pair ends later than the two
      * in turn. Flash-Next's 16- and 32-row verify passes on two R9700: 22.1 -> 21.9 ms and
      * 31.6 -> 30.95 ms. Below, the arm fits inside the routed GEMM's time and stays beside it. */
-    const bool sh_first = shared && gu_trellis && rows * k >= kSharedFirstRows;
+    const bool sh_first = shared && gu_trellis && c.sh_first_rows > 0 && rows * k >= c.sh_first_rows;
     /* A caller's shared arm (`side`) takes the same three places as this block's own. */
-    const bool side_first = side && gu_trellis && rows * k >= kSharedFirstRows;
+    const bool side_first = side && gu_trellis && c.sh_first_rows > 0 && rows * k >= c.sh_first_rows;
     /* The routed GEMMs' `split` (split_tok), on a pass that is the whole step. */
     const bool split_on = split_tok && r0 == 0 && rows == T;
     const RadOperand sp = split_on ? praw(split_tok, RAD_I32, 1) : RAD_NONE;

@@ -22,6 +22,7 @@
     the model      -Model over the profile's model: (one model, or -ModelName's of several)
     ERNIE's home   a profile whose kernels: names libr4d_ernie55 gets its plugin home first on the
                    search path, and no other profile does; a start without that home stops
+    Qwen4's home   the same for libr4d_qwen4 (plugin\qwen4), RadianceQwen4's kernel library
     the plugins    a kernels: name with no library stops a start, named (-WhatIf warns); a
                    RADIANCE_HOME outside the package is warned about
 #>
@@ -195,6 +196,52 @@ try {
   Check ($r.Rc -ne 0 -and (Has $r.Out 'no ERNIE-5.5 plugin home') -and -not (Has $r.Out 'home=')) "a start without the ERNIE home stops before radiance:`n$($r.Out)"
   $r = Serve @($pe, '-Exe', $estub, '-Cpu') @{ RADIANCE_HOME = $null }
   Check ($r.Rc -eq 0 -and -not (Has $r.Out 'no ERNIE-5.5 plugin home')) "-Cpu needs no ERNIE home:`n$($r.Out)"
+
+  # ======================================================================= RadianceQwen4's plugin home
+  # libr4d_qwen4 (plugin\qwen4) lives in a home of its own the same way (radiance_home_qwen4 in a build
+  # tree, share\radiance-qwen4 in a package). The ERNIE stub tree serves, with a Qwen4 home beside it.
+  New-Item -ItemType Directory (Join-Path $etree 'radiance_home_qwen4\kernels') | Out-Null
+  $qdll = Join-Path $etree 'radiance_home_qwen4\kernels\libr4d_qwen4.dll'
+  [IO.File]::WriteAllBytes($qdll, [byte[]]@(0))
+  $qhome = (Resolve-Path -LiteralPath (Join-Path $etree 'radiance_home_qwen4')).Path
+  $pq = Join-Path $tmp 'qwen4 named.yaml'
+  [IO.File]::WriteAllText($pq, "server:`n  host: 127.0.0.1`n  port: 18373`n  kernels: libr4d_qwen4,libr4d,spechub`nmodels:`n  a:`n    model: $model`n")
+  $r = Serve @($pq, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -eq 0 -and (Has $r.Out "home=$qhome;$shome")) "a profile naming libr4d_qwen4 gets the Qwen4 home ahead of the stock one:`n$($r.Out)"
+  $r = Serve @($pn, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -eq 0 -and (Has $r.Out 'home=unset')) "a profile not naming libr4d_qwen4 leaves the search path alone:`n$($r.Out)"
+  Remove-Item -LiteralPath $qdll
+  $r = Serve @($pq, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -ne 0 -and (Has $r.Out 'no RadianceQwen4 plugin home') -and -not (Has $r.Out 'home=')) "a start without the Qwen4 home stops before radiance:`n$($r.Out)"
+
+  $castProfile = Join-Path $tmp 'opencast named.yaml'
+  [IO.File]::WriteAllText($castProfile, [IO.File]::ReadAllText($pq).Replace('libr4d_qwen4','opencast'))
+  $castHome = Join-Path $etree 'share\radiance-opencast'
+  New-Item -ItemType Directory (Join-Path $castHome 'kernels') -Force | Out-Null
+  [IO.File]::WriteAllText((Join-Path $castHome 'kernels\opencast.dll'), '')
+  $r = Serve @($castProfile, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -eq 0 -and (Has $r.Out "home=$castHome;$shome")) "opencast gets its package home first:`n$($r.Out)"
+  $mixed = Join-Path $tmp 'mixed homes.yaml'
+  $shadow = Join-Path $etree 'share\radiance-looper'
+  $shadowDll = Join-Path $shadow 'architectures\qwen4exp_fp8.dll'
+  New-Item -ItemType Directory (Split-Path $shadowDll), (Join-Path $shadow 'kernels') | Out-Null
+  foreach ($marker in $edll, $qdll, (Join-Path $shadow 'kernels\loopk.dll')) { [IO.File]::WriteAllText($marker, '') }
+  $mixedText = [IO.File]::ReadAllText($pq).Replace('libr4d_qwen4,libr4d,spechub', 'opencast,libr4d_qwen4,libr4d_ernie55,loopk,r4d.so')
+  $mixedAdapter = Join-Path $tmp 'demo.safetensors'
+  [IO.File]::WriteAllText($mixedAdapter, '')
+  [IO.File]::WriteAllText((Join-Path $tmp 'demo.json'), '{}')
+  [IO.File]::WriteAllText($mixed, $mixedText + "    plugin-options:`n      qwen4exp_fp8:`n        looper-adapter: $mixedAdapter`n")
+  $r = Serve @($mixed, '-Exe', $estub, '-WhatIf') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -ne 0 -and (Has $r.Out 'no Looper plugin home')) "loopk alone cannot supply the adapter's shadow architecture:`n$($r.Out)"
+  [IO.File]::WriteAllText($shadowDll, '')
+  $inherited = "$shome;;$qhome;$shome;$($qhome.ToUpperInvariant())"
+  $r = Serve @($mixed, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $inherited }
+  Check ($r.Rc -eq 0 -and (Has $r.Out "home=$castHome;$qhome;$ehome;$shadow;$shome;$shome")) "mixed precedence removes only selected duplicates:`n$($r.Out)"
+  $r = Serve @($mixed, '-Exe', $estub, '-Cpu') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -eq 0 -and (Has $r.Out "home=$qhome;$ehome;$shadow;$shome")) "CPU keeps present overlays and the shadow but not OpenCast:`n$($r.Out)"
+  Remove-Item -LiteralPath (Join-Path $castHome 'kernels\opencast.dll')
+  $r = Serve @($castProfile, '-Exe', $estub, '-Bus', '3') @{ RADIANCE_HOME = $null }
+  Check ($r.Rc -ne 0 -and (Has $r.Out 'no RadianceOpenCast plugin home')) "missing OpenCast stops the start:`n$($r.Out)"
 
   # ======================================================================= the kernel plugins named (plugload-2612)
   # radiance only warns when a kernels: name matches no library, and loads on without it. serve.ps1

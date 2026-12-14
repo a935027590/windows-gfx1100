@@ -1613,10 +1613,12 @@ private:
      * tiers' copy staging, the second compute lane's queue). Bring-up's final VRAM reading is
      * checked against both. */
     int64_t  late_step_bytes_ = 0;
+    int64_t  late_step_host_bytes_ = 0;
     int64_t  late_lazy_bytes_ = 0;
     /* Brilliance: every other process's use of each rank's card when the budget read it (plan()),
      * rank order; the settle check compares a later reading with it (mem/vram_others.h). */
     std::vector<VramHolders> vram_others_read_;
+    std::string vram_fit_notice_;
     /* Brilliance (issue #22): per rank, what other processes held beyond the card's free reading at
      * the budget read (vram_held_call), which the budget counted as already held. The settle check
      * takes the same figure, read again, off the card's free reading. */

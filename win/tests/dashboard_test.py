@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
@@ -17,8 +18,8 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dashboard"))
 from attachments import MAX_ATTACHMENT_BYTES, data_url, media_urls
 from catalog import Catalog, integrated_adapter
-from dashboard import (WELCOME_DOCUMENTS, CompletionMetrics, Dashboard, Server, client_api_key,
-                       desktop_control, model_file, user_dir, welcome_document, working_folder)
+from dashboard import (WELCOME_DOCUMENTS, CompletionMetrics, Dashboard, Server, build_id, client_api_key, context_overflow,
+                       desktop_control, download_time, model_file, user_dir, welcome_document, working_folder)
 from goose_chat import GooseChat, GooseError, Session
 from history import History
 from updates import Updates
@@ -165,6 +166,9 @@ class ReadinessTests(unittest.TestCase):
                          ("tiny-1card", "Tiny Chat", "tiny"))
         self.assertEqual((active["devices"], active["model_vram"]), ([card], {"0": 14 << 30}))
         self.assertNotIn(app.key, repr(active))
+        notice = "Reading experts from disk can make responses much slower."
+        responses["/v1/models"]["data"][0]["capabilities"]["vram_fit_notice"] = notice
+        self.assertIn(notice, app.status()["message"])
         with patch("dashboard.webbrowser.open", return_value=True) as browser:
             with self.assertRaisesRegex(ValueError, "server changed"):
                 app.live_monitor({"action": "open", "generation": 4})
@@ -220,6 +224,7 @@ class ReadinessTests(unittest.TestCase):
                 app.check_switch(body)
                 probe.assert_not_called()
             args = check.call_args.args[0]
+            self.assertEqual(Path(args[args.index("-File") + 1]).name, "serve.ps1")
             self.assertIn("-Check", args)
             self.assertNotIn("-Bus", args)
             self.assertNotIn("-Fetch", args)
@@ -291,6 +296,142 @@ class ReadinessTests(unittest.TestCase):
                     background.join()
 
 
+class FakeEngine:
+    """A model server process that leaves when told to: stands in for an engine still draining."""
+
+    def __init__(self):
+        self.pid = 4242
+        self.left = threading.Event()
+        self.closed = 0
+
+    def running(self):
+        return not self.left.is_set()
+
+    def close(self):
+        self.closed += 1
+
+
+class StopLifecycleTests(unittest.TestCase):
+    """dpol-lifecycle (B1): a stop that outlasts stop-server.ps1's wait (exit 3) stays "stopping" with its
+    elapsed time, Stop isn't offered again, and no second Ctrl-Break is sent, not even on close. The stop
+    script is faked: no engine is wedged."""
+
+    def setUp(self):
+        options = SimpleNamespace(model_dir=[], state_dir=Path("unused"), exe=None, observe=None,
+                                  engine_port=18111, goose="missing-goose-acp.exe", port=18110)
+        self.app = Dashboard(options)
+        self.engine = FakeEngine()
+        self.app.process, self.app.stage = self.engine, "starting"
+        for name, value in (("STOP_POLL_S", 0.01), ("STOP_WAIT_S", 0.2)):
+            patcher = patch(f"dashboard.{name}", value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(self.engine.left.set)
+
+    def stop_script(self, code):
+        result = SimpleNamespace(returncode=code, stdout=b"stop: 4242 still running after 120 s. Not killed; ask the user.",
+                                 stderr=b"")
+        patcher = patch("dashboard.subprocess.run", return_value=result)
+        run = patcher.start()
+        self.addCleanup(patcher.stop)
+        return run
+
+    def wait_for(self, check, what):
+        deadline = time.monotonic() + 5
+        while not check():
+            if time.monotonic() > deadline:
+                self.fail(f"timed out waiting for {what}")
+            time.sleep(0.01)
+
+    def test_a_timed_out_stop_keeps_waiting_with_no_second_ctrl_break(self):
+        run = self.stop_script(3)
+        self.app.stop()
+        self.wait_for(lambda: self.app.stop_waiting, "the stop to time out")
+        status = self.app.status()
+        self.assertEqual(status["stage"], "stopping")
+        self.assertTrue(status["stop_waiting"])
+        self.assertIsInstance(status["stop_elapsed"], int)
+        self.assertEqual(status["message"], "The engine is finishing its work and freeing the cards.")
+        self.assertFalse(status["can_stop"])
+        self.assertFalse(status["can_start"])
+        self.assertIsNone(status["load_elapsed"])
+        with self.assertRaisesRegex(ValueError, "no running dashboard-managed model"):
+            self.app.stop()
+        time.sleep(0.1)
+        self.assertEqual(self.app.stage, "stopping")
+        self.engine.left.set()
+        self.app.worker.join(5)
+        status = self.app.status()
+        self.assertEqual((status["stage"], status["message"]), ("idle", "Model stopped."))
+        self.assertTrue(status["can_start"])
+        self.assertIsNone(status["stop_elapsed"])
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.engine.closed, 1)
+        self.assertIn("stop-server.ps1", " ".join(run.call_args.args[0]))
+
+    def test_close_during_a_timed_out_stop_sends_nothing_more(self):
+        run = self.stop_script(3)
+        self.app.stop()
+        self.wait_for(lambda: self.app.stop_waiting, "the stop to time out")
+        self.assertFalse(self.app.start_drain())    # the engine is still draining: the close gives up
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.app.stage, "stopping")
+        self.engine.left.set()
+        self.app.resume_after_failed_update()
+        status = self.app.status()
+        self.assertEqual((status["stage"], status["message"]), ("idle", "Model stopped."))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.engine.closed, 1)
+
+    def test_a_stop_that_never_reached_the_engine_can_be_retried(self):
+        run = self.stop_script(1)
+        self.app.stop()
+        self.app.worker.join(5)
+        self.assertEqual(self.app.stage, "starting")
+        self.assertIn("You can retry Stop", self.app.message)
+        self.assertIsNone(self.app.break_sent)
+        self.app.stop()
+        self.app.worker.join(5)
+        self.assertEqual(run.call_count, 2)
+
+    def test_a_prompt_stop_finishes(self):
+        run = self.stop_script(0)
+        result = run.return_value
+        run.side_effect = lambda *args, **kwargs: (self.engine.left.set(), result)[1]   # the engine leaves in time
+        self.app.stop()
+        self.app.worker.join(5)
+        self.assertEqual((self.app.stage, self.app.message, self.app.process), ("idle", "Model stopped.", None))
+        self.assertEqual(run.call_count, 1)
+
+
+class FirstBuildStartTests(unittest.TestCase):
+    """dpol-lifecycle (B2): the first model start of a build on this PC is noted once."""
+
+    def test_first_start_is_once_per_build(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = UserData(Path(folder))
+            self.assertTrue(data.first_start_of_build("2026.12.13+abc"))
+            self.assertFalse(data.first_start_of_build("2026.12.13+abc"))
+            self.assertTrue(UserData(Path(folder)).first_start_of_build("2026.12.14+def"))
+            self.assertFalse(data.first_start_of_build(""))
+            self.assertEqual(data.read()["preferences"]["started_build"], "2026.12.14+def")
+
+    def test_build_id(self):
+        self.assertEqual(build_id({"kind": "package", "version": "2026.12.13", "commit": "abc", "dirty": False}),
+                         "2026.12.13+abc")
+        for identity in ({"kind": "unavailable"}, {"kind": "checkout", "version": "", "commit": "abc"}, None):
+            self.assertEqual(build_id(identity), "")
+
+    def test_status_reports_the_note_only_while_loading(self):
+        options = SimpleNamespace(model_dir=[], state_dir=Path("unused"), exe=None, observe=None,
+                                  engine_port=18111, goose="missing-goose-acp.exe", port=18110)
+        app = Dashboard(options)
+        app.first_build_start, app.stage, app.launch_started = True, "launching", time.monotonic()
+        self.assertTrue(app.status()["first_build_start"])
+        app.stage = "idle"
+        self.assertFalse(app.status()["first_build_start"])
+
+
 class ContextRecoveryTests(unittest.TestCase):
     def test_usage_chunk_preserves_reported_decode_rate(self):
         metrics = CompletionMetrics(True)
@@ -328,6 +469,303 @@ class ContextRecoveryTests(unittest.TestCase):
                 self.assertEqual(session.state, "starting")
                 self.assertIsNone(app.provider_session(old_relay))
                 app.worker.assert_called_once_with(session.reopen, acp)
+
+
+OVERFLOW_BODY = json.dumps({"error": {
+    "message": "This model's maximum context length is 8192 tokens: the request (8573 tokens) exceeds the available "
+               "context size (8192 tokens) and leaves nothing to generate into; shorten the prompt by at least 382 tokens",
+    "type": "invalid_request_error", "param": "messages", "code": "context_length_exceeded",
+    "n_prompt_tokens": 8573, "n_ctx": 8192}})
+
+
+class ContextOverflowTests(unittest.TestCase):
+    def test_small_context_names_the_setting_and_keeps_the_agent_phrase(self):
+        error = context_overflow(OVERFLOW_BODY)
+        self.assertEqual(error["code"], "context_length_exceeded")
+        self.assertEqual((error["n_ctx"], error["n_prompt_tokens"]), (8192, 8573))
+        message = error["message"]
+        self.assertIn("maximum context length is 8192 tokens", message)
+        self.assertIn("8,192 tokens of context", message)
+        self.assertIn("This request needs 8,573 tokens.", message)
+        self.assertIn("Open Local Models, then Advanced", message)
+        self.assertIn("16,384 or more", message)
+        # Goose HTML-escapes the text it shows.
+        self.assertFalse(set("{<>&") & set(message), message)
+
+    def test_large_context_suggests_a_new_chat_not_16k(self):
+        body = json.loads(OVERFLOW_BODY)
+        body["error"].update(n_ctx=32768, n_prompt_tokens=33000)
+        message = context_overflow(json.dumps(body))["message"]
+        self.assertIn("maximum context length is 32768 tokens", message)
+        self.assertIn("Start a new chat", message)
+        self.assertNotIn("16,384", message)
+
+    def test_other_errors_pass_through(self):
+        for raw in ("", "not json", "[]", json.dumps({"error": "plain"}),
+                    json.dumps({"error": {"code": "invalid_value", "message": "x"}}),
+                    json.dumps({"error": {"code": "context_length_exceeded", "message": "x"}})):
+            self.assertIsNone(context_overflow(raw), raw)
+
+    def test_relay_replaces_engine_overflow_body_and_logs_max_tokens(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import dashboard as dashboard_module
+        received = []
+
+        class Engine(BaseHTTPRequestHandler):
+            def do_POST(self):
+                received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                payload = OVERFLOW_BODY.encode()
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *_args):
+                pass
+
+        engine = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+        threading.Thread(target=engine.serve_forever, daemon=True).start()
+        self.addCleanup(engine.server_close)
+        self.addCleanup(engine.shutdown)
+        app = ReadinessTests.dashboard(None, True)
+        app.engine_port = engine.server_port
+        session = SimpleNamespace(model="tiny", context=8192, engine_key="engine-secret", connections=set(),
+                                  inference_active=lambda: True, forward_attachments=lambda _messages: None,
+                                  cleaned=lambda value, limit=None: value[:limit])
+        app.chat.provider_session = lambda token, _generation: session if token == "relay-token" else None
+        dashboard_module._logged_max_tokens.clear()
+        with Server(0, app) as server, patch("sys.stderr") as stderr:
+            background = threading.Thread(target=server.serve_forever, daemon=True)
+            background.start()
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=8)
+            try:
+                for _ in range(2):
+                    body = json.dumps({"model": "tiny", "max_tokens": 4096, "stream": True,
+                                       "messages": [{"role": "user", "content": "hello"}]})
+                    conn.request("POST", "/goose/v1/chat/completions", body,
+                                 {"Authorization": "Bearer relay-token", "Content-Type": "application/json"})
+                    reply = conn.getresponse()
+                    self.assertEqual(reply.status, 400)
+                    error = json.loads(reply.read())["error"]
+                    self.assertEqual(error["code"], "context_length_exceeded")
+                    self.assertIn("maximum context length is 8192 tokens", error["message"])
+                    self.assertIn("16,384 or more", error["message"])
+                    self.assertNotIn("Server HTTP", error["message"])
+            finally:
+                conn.close()
+                server.shutdown()
+                background.join()
+        self.assertEqual(len(received), 2)
+        logged = "".join(str(call.args[0]) for call in stderr.write.call_args_list)
+        self.assertEqual(logged.count("Goose request max_tokens: 4096"), 1, logged)
+        self.assertNotIn("hello", logged)
+
+
+class ChatModeTests(unittest.TestCase):
+    def test_mode_defaults_and_saved_chats(self):
+        chat = GooseChat(["stub"], Path("unused"), "http://localhost:18110")
+        self.assertEqual(Session(chat, "tiny", "key", 4096).mode, "agent")  # recipes and schedules
+        self.assertEqual(Session(chat, "tiny", "key", 4096, mode="chat").mode, "chat")
+        # A saved chat keeps its mode; one saved before modes existed was an Agent chat.
+        def record(letter, **mode):
+            return {"id": letter * 32, "title": "t", "messages": [], **mode}
+
+        self.assertEqual(Session(chat, "tiny", "key", 4096, record=record("a", mode="chat"), mode="agent").mode, "chat")
+        self.assertEqual(Session(chat, "tiny", "key", 4096, record=record("b"), mode="chat").mode, "agent")
+        self.assertEqual(Session(chat, "tiny", "key", 4096, record=record("c", mode="bogus")).mode, "agent")
+        session = Session(chat, "tiny", "key", 4096, mode="chat")
+        self.assertEqual(session.snapshot(1)["mode"], "chat")
+
+    def test_mode_is_saved_with_the_chat(self):
+        with tempfile.TemporaryDirectory() as temp:
+            chat = GooseChat(["stub"], Path(temp) / "goose", "http://localhost:18110", History(Path(temp)))
+            session = chat.current = Session(chat, "tiny", "key", 4096, mode="chat")
+            session.messages.append({"id": "user", "role": "user", "text": "hello"})
+            session.archive()
+            record = chat.saved(session.id)
+            self.assertEqual(record["mode"], "chat")
+            self.assertEqual(Session(chat, "tiny", "key", 4096, record=record).mode, "chat")
+
+    def test_drop_removes_developer_and_verifies(self):
+        from goose_extensions import CHAT_MODE_DROPS, GooseExtensions
+        self.assertEqual(CHAT_MODE_DROPS, ("developer", "summon", "tom", "extensionmanager"))
+        extensions = GooseExtensions()
+        live = {"developer": {"key": "developer"}, "summon": {"key": "summon"}, "fixture-mcp": {"key": "fixture-mcp"}}
+        calls = []
+
+        def request(_acp, method, params=None, timeout=12):
+            calls.append((method, params))
+            return {}
+
+        extensions.request = request
+        extensions.session_entries = lambda _acp, _id, _timeout=12: {"fixture-mcp": {"key": "fixture-mcp"}}
+        kept, error = extensions.drop(None, "s1", CHAT_MODE_DROPS, live)
+        # Only the loaded defaults are removed; an extension the user added stays.
+        self.assertEqual((list(kept), error), (["fixture-mcp"], ""))
+        self.assertEqual(calls, [("session/extensions/remove", {"sessionId": "s1", "extensionKey": key})
+                                 for key in ("developer", "summon")])
+        extensions.session_entries = lambda _acp, _id, _timeout=12: live
+        kept, error = extensions.drop(None, "s1", CHAT_MODE_DROPS, live)
+        self.assertIn("kept some tools", error)
+
+        def refuse(*_args, **_kwargs):
+            raise GooseError("fixture")
+
+        extensions.request = refuse
+        kept, error = extensions.drop(None, "s1", CHAT_MODE_DROPS, live)
+        self.assertIs(kept, live)
+        self.assertIn("could not turn off", error)
+
+    def test_drop_keeps_setups_and_restore_adds_them_back(self):
+        from goose_extensions import CHAT_MODE_DROPS, GooseExtensions
+        extensions = GooseExtensions()
+        developer = {"type": "platform", "name": "developer", "timeout": 30}
+        live = {"developer": {"key": "developer"}, "fixture-mcp": {"key": "fixture-mcp"}}
+        calls = []
+
+        def request(_acp, method, params=None, timeout=12):
+            calls.append((method, params, timeout))
+            if method == "session/extensions/list":
+                return {"extensions": [{"extensionKey": "developer", "extension": developer},
+                                       {"extensionKey": "fixture-mcp", "extension": {"type": "mcp"}}]}
+            return {}
+
+        extensions.request = request
+        extensions.session_entries = lambda _acp, _id, _timeout=12: {"fixture-mcp": {"key": "fixture-mcp"}}
+        saved = {}
+        kept, error = extensions.drop(None, "s1", CHAT_MODE_DROPS, live, saved)
+        self.assertEqual((list(kept), error, saved), (["fixture-mcp"], "", {"developer": developer}))
+        # Agent: the saved setup comes back; a default without one uses Goose's enabled entry or its platform
+        # extension; a default the user turned off in Goose's settings stays off.
+        calls.clear()
+        installed = {"summon": {"enabled": True, "extension": {"type": "platform", "name": "summon", "description": "s"}},
+                     "tom": {"enabled": False, "extension": {"type": "platform", "name": "tom"}}}
+        everything = {key: {"key": key} for key in ("developer", "summon", "extensionmanager", "fixture-mcp")}
+        extensions.session_entries = lambda _acp, _id, _timeout=12: everything
+        kept, error = extensions.restore(None, "s1", CHAT_MODE_DROPS, {"fixture-mcp": {}}, saved, installed)
+        self.assertEqual((kept, error), (everything, ""))
+        self.assertEqual(calls, [
+            ("session/extensions/add", {"sessionId": "s1", "extension": developer}, 35),
+            ("session/extensions/add", {"sessionId": "s1", "extension": installed["summon"]["extension"]}, 305),
+            ("session/extensions/add", {"sessionId": "s1", "extension": {"type": "platform", "name": "extensionmanager"}}, 305)])
+        extensions.session_entries = lambda _acp, _id, _timeout=12: {}
+        self.assertIn("did not turn all", extensions.restore(None, "s1", CHAT_MODE_DROPS, {}, saved, installed)[1])
+
+        def refuse(*_args, **_kwargs):
+            raise GooseError("fixture")
+
+        extensions.request = refuse
+        self.assertIn("could not turn the tools back on",
+                      extensions.restore(None, "s1", CHAT_MODE_DROPS, {}, saved, installed)[1])
+
+    def mode_session(self, temp, mode):
+        chat = GooseChat(["stub"], Path(temp) / "goose", "http://localhost:18110", History(Path(temp)))
+        session = chat.current = Session(chat, "tiny", "key", 4096, mode=mode)
+        session.acp, session.session_id, session.state = Mock(), "acp-fixture", "ready"
+        session.messages.append({"id": "user", "role": "user", "text": "hello"})
+        session.archive()
+        fake = Mock()
+        fake.request.return_value = {"tools": [], "availableCommands": []}
+        chat.settings = SimpleNamespace(extensions=fake)
+        return chat, session, fake
+
+    def test_switch_mode_changes_extensions_and_history(self):
+        with tempfile.TemporaryDirectory() as temp:
+            chat, session, fake = self.mode_session(temp, "chat")
+            fake.session_entries.return_value = {}
+            fake.restore.return_value = ({"developer": {"key": "developer"}}, "")
+            session.mode_restore = {"developer": {"type": "platform", "name": "developer"}}
+            session.switch_mode("agent", {"tom": {}})
+            self.assertEqual(session.mode, "agent")
+            self.assertEqual(fake.restore.call_args.args[2:],
+                             (("developer", "summon", "tom", "extensionmanager"), {}, session.mode_restore, {"tom": {}}))
+            self.assertEqual(list(session.live_extensions), ["developer"])
+            self.assertEqual(chat.saved(session.id)["mode"], "agent")  # History remembers the latest mode.
+            fake.session_entries.return_value = {"developer": {"key": "developer"}}
+            fake.drop.return_value = ({}, "")
+            session.switch_mode("chat", {})
+            self.assertIs(fake.drop.call_args.args[4], session.mode_restore)
+            self.assertEqual((session.mode, session.live_extensions, chat.saved(session.id)["mode"]), ("chat", {}, "chat"))
+            revision = session.extension_revision
+            session.switch_mode("chat", {})  # already Chat: nothing to do
+            self.assertEqual(session.extension_revision, revision)
+            # A refused change keeps the mode, shows the error and leaves History as it was.
+            fake.restore.return_value = ({}, "Goose could not turn the tools back on for this chat. Open Extensions to add them.")
+            with self.assertRaises(GooseError):
+                session.switch_mode("agent", {})
+            self.assertEqual((session.mode, chat.saved(session.id)["mode"]), ("chat", "chat"))
+            self.assertIn("could not turn the tools back on", session.snapshot(1)["extension_error"])
+            with self.assertRaises(ValueError):
+                session.switch_mode("plain", {})
+            session.launch_setup = object()
+            with self.assertRaisesRegex(ValueError, "recipe chat"):
+                session.switch_mode("agent", {})
+
+    def test_set_mode_waits_for_an_idle_chat_and_reads_settings_for_agent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            chat, session, fake = self.mode_session(temp, "chat")
+            session.switch_mode = Mock()
+            installed = {"developer": {"enabled": True}}
+            fake.config_entries.return_value = (installed, {})
+            client = Mock()
+            client.return_value.__enter__ = Mock(return_value="settings-acp")
+            client.return_value.__exit__ = Mock(return_value=False)
+            chat.settings.client = client
+            self.assertEqual(chat.action({"session": session.id, "mode": "agent"}, "mode"), {"ok": True, "mode": "chat"})
+            session.switch_mode.assert_called_once_with("agent", installed)
+            session.switch_mode.reset_mock()
+            chat.set_mode(session.id, "chat")
+            session.switch_mode.assert_called_once_with("chat", {})
+            session.busy = True
+            with self.assertRaisesRegex(GooseError, "ready"):
+                chat.set_mode(session.id, "agent")
+            with self.assertRaises(GooseError):
+                chat.set_mode("not-a-chat", "agent")
+
+    def test_mode_route_reaches_the_chat(self):
+        app = ReadinessTests().dashboard(False)
+        app.chat_action = Mock(return_value={"ok": True, "mode": "agent"})
+        with Server(0, app) as server:
+            background = threading.Thread(target=server.serve_forever, daemon=True)
+            background.start()
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=8)
+            try:
+                conn.request("POST", "/api/chat/mode", json.dumps({"session": "a" * 32, "mode": "agent"}),
+                             {"Content-Type": "application/json", "X-Brilliance-Dashboard": "1"})
+                reply = conn.getresponse()
+                self.assertEqual((reply.status, json.loads(reply.read())), (202, {"ok": True, "mode": "agent"}))
+                self.assertEqual(app.chat_action.call_args.args, ({"session": "a" * 32, "mode": "agent"}, "mode"))
+            finally:
+                conn.close()
+                server.shutdown()
+                background.join()
+
+    def test_session_route_takes_chat_agent_or_nothing(self):
+        app = ReadinessTests().dashboard(False)
+        app.chat_session = Mock()
+        with Server(0, app) as server:
+            background = threading.Thread(target=server.serve_forever, daemon=True)
+            background.start()
+            conn = HTTPConnection("127.0.0.1", server.server_port, timeout=8)
+            try:
+                for body, status, mode in (({"model": "tiny"}, 202, "chat"), ({"model": "tiny", "mode": "agent"}, 202, "agent"),
+                                           ({"model": "tiny", "mode": "chat"}, 202, "chat"),
+                                           ({"model": "tiny", "mode": "plain"}, 400, None)):
+                    app.chat_session.reset_mock()
+                    conn.request("POST", "/api/chat/session", json.dumps(body),
+                                 {"Content-Type": "application/json", "X-Brilliance-Dashboard": "1"})
+                    reply = conn.getresponse()
+                    reply.read()
+                    self.assertEqual(reply.status, status, body)
+                    if mode:
+                        self.assertEqual(app.chat_session.call_args.kwargs["mode"], mode)
+                    else:
+                        app.chat_session.assert_not_called()
+            finally:
+                conn.close()
+                server.shutdown()
+                background.join()
 
 
 class AttachmentTests(unittest.TestCase):
@@ -794,6 +1232,25 @@ class MemoryEstimateTests(unittest.TestCase):
 
 
 class LocalPathTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows launcher")
+    def test_archived_fetch_whatif_refuses_before_listing(self):
+        win = Path(__file__).resolve().parents[1]
+        env = dict(os.environ, BRILLIANCE_NO_UPDATE_CHECK="1", BRILLIANCE_SERVE_TEST_NO_START="1",
+                   BRILLIANCE_SERVE_TEST_DEVICES="0:33:1,1:6:0,2:3:0,3:9:0,4:32:0", ROCR_VISIBLE_DEVICES="99",
+                   HF_ENDPOINT="http://127.0.0.1:1", HF_TOKEN="")
+        env.pop("HIP_VISIBLE_DEVICES", None)
+        for name in ("gemma4-12b-1card", "gemma4-31b-1card"):
+            with self.subTest(profile=name), tempfile.TemporaryDirectory() as store:
+                result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                         "-File", win / "serve.ps1", name, "-Fetch", "-WhatIf", "-NoPrompt",
+                                         "-ModelDir", store, "-Exe", sys.executable], env=env, capture_output=True,
+                                        creationflags=subprocess.CREATE_NO_WINDOW)
+                output = b" ".join((result.stdout + result.stderr).split())
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn(b"Not downloadable: the source repository is archived. Use a local copy.", output)
+                self.assertNotIn(b"serve: -Fetch: keptn/", output)
+                self.assertEqual(list(Path(store).iterdir()), [])
+
     def test_download_sizes_sum_shared_files_once_and_report_unknown_sources(self):
         app = ReadinessTests().dashboard(False)
         sources = [
@@ -818,6 +1275,27 @@ class LocalPathTests(unittest.TestCase):
             sizes = app.download_sizes(sources, destination)
         self.assertEqual((sizes["known_bytes"], sizes["unknown_sources"]), (157, 1))
         self.assertEqual([file["bytes"] for file in sizes["files"]], [107, 7, 50, None])
+
+    def test_builtin_model_downloads_are_pinned(self):
+        win = Path(__file__).resolve().parents[1]
+        explicit = {"minicpm5-2b-1card", "gemma4-12b-1card", "gemma4-31b-1card", "ltx-2.5-1card",
+                    "qwen-image-1card", "qwen27-iq8r-1card", "qwen27-iq8r-2card", "qwen36-35b-2card"}
+        with tempfile.TemporaryDirectory() as scratch:
+            profiles = Catalog(win, Path(scratch)).profiles({})
+            self.assertTrue(explicit <= profiles.keys(), explicit - profiles.keys())
+            for name, profile in profiles.items():
+                if profile.source != "Built-in":
+                    continue
+                with self.subTest(profile=name):
+                    info = profile.info([], win)
+                    models = [item for item in info["downloads"] if item["kind"] == "model"]
+                    if name in explicit:
+                        self.assertEqual(len(models), 1)
+                        self.assertIsNone(info["generated_fetch"])
+                        self.assertRegex(models[0]["revision"], r"^[0-9a-f]{40}$")
+                        self.assertEqual(models[0]["file"], Path(info["entries"][0]["configured"]).name)
+                    for model in models:
+                        self.assertRegex(model["revision"], r"^[0-9a-f]{7,40}$")
 
     def test_recommendations_include_the_first_test_profile(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -850,6 +1328,63 @@ class LocalPathTests(unittest.TestCase):
                 self.assertEqual(Catalog(version, user, desktop=True).download_root, str(root / "configured"))
                 with patch.dict(os.environ, {"BRILLIANCE_HF_CACHE": str(root / "shared")}):
                     self.assertEqual(Catalog(version, user, desktop=True).download_root, str(root / "shared"))
+
+    def test_download_review_time_and_package_folder(self):
+        # The review's download time at common home speeds, from the fetcher's sizes or else the catalog's
+        # estimate for the model file.
+        self.assertEqual(download_time(int(76.1 * 1024 ** 3)), "about 1.8 h at 100 Mbit/s, about 11 min at 1 Gbit/s")
+        self.assertEqual(download_time(int(3.04 * 1024 ** 3)), "about 4 min at 100 Mbit/s, about 1 min at 1 Gbit/s")
+        self.assertEqual(download_time(int(257.85 * 1024 ** 3)), "about 6.2 h at 100 Mbit/s, about 37 min at 1 Gbit/s")
+        self.assertEqual(download_time(1000 * 1024 ** 3), "about 24 h at 100 Mbit/s, about 2.4 h at 1 Gbit/s")
+        for unknown in (None, 0, -1, 1.5):
+            self.assertIsNone(download_time(unknown))
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            package = root / "Brilliance"
+            user = package / "user"
+            (package / "profiles").mkdir(parents=True)
+            (package / "profiles/tiny.yaml").write_text(
+                "# brilliance-fetch: org/tiny 0123456789abcdef0123456789abcdef01234567 tiny.rad\nmodels:\n  tiny:\n"
+                "    model: not-present/tiny.rad\n", encoding="utf-8")
+            (package / "libexec/brilliance").mkdir(parents=True)
+            (package / "libexec/brilliance/recommended.json").write_text(json.dumps(
+                {"recommended": [{"profile": "tiny", "family": "Tiny", "download_gib": 76.1}]}), encoding="utf-8")
+            opts = SimpleNamespace(desktop=True, user_dir=user, state_dir=user / "dashboard",
+                                   observe=None, engine_port=0, port=1, exe=None, goose=None, model_dir=[])
+            env = {"BRILLIANCE_HF_CACHE": "", "LOCALAPPDATA": str(root / "local"), "XDG_CACHE_HOME": ""}
+            with patch("dashboard.WIN", package), patch.dict(os.environ, env):
+                app = Dashboard(opts)
+                options = app.launch_options({"profile": "tiny"})
+                # The desktop default, user/models, is inside the portable folder: the review says deleting
+                # that folder deletes the models. Another folder is not.
+                review = app.review_download(options)
+                self.assertEqual(Path(review["destination"]), user / "models")
+                self.assertTrue(review["inside_package"])
+                self.assertNotIn("download_time", review)
+                self.assertTrue(app.review_download(options, str(package / "models"))["inside_package"])
+                if os.name == "nt":  # Windows compares folder names without case
+                    self.assertTrue(app.review_download(options, str(package).upper() + "\\Models")["inside_package"])
+                self.assertFalse(app.review_download(options, str(root / "store"))["inside_package"])
+                self.assertFalse(app.review_download(options, str(root / "Brilliance-models"))["inside_package"])
+                known = {"files": [{**f, "bytes": int(76.1 * 1024 ** 3)} for f in review["files"]],
+                         "known_bytes": int(76.1 * 1024 ** 3), "unknown_sources": 0}
+                with patch.object(app, "download_sizes", return_value=known):
+                    sized = app.review_download(options, resolve_sizes=True)
+                self.assertEqual(sized["download_time"], "about 1.8 h at 100 Mbit/s, about 11 min at 1 Gbit/s")
+                # The Hub did not answer: the catalog's 76.1 GiB for the model file gives the same time.
+                unanswered = {"files": [{**f, "bytes": None} for f in review["files"]],
+                              "known_bytes": 0, "unknown_sources": 1}
+                with patch.object(app, "download_sizes", return_value=unanswered):
+                    estimated = app.review_download(options, resolve_sizes=True)
+                self.assertEqual(estimated["download_time"], sized["download_time"])
+            # The page shows both: the folder note under the folder field, the time under the size.
+            page = (Path(__file__).resolve().parents[1] / "dashboard/index.html").read_text(encoding="utf-8")
+            script = (Path(__file__).resolve().parents[1] / "dashboard/dashboard.js").read_text(encoding="utf-8")
+            self.assertLess(page.index('id="download-destination"'), page.index('id="download-package"'))
+            self.assertIn("Deleting the Brilliance folder deletes these models.", page)
+            self.assertLess(page.index('id="download-size"'), page.index('id="download-time"'))
+            self.assertIn('$("download-package").hidden = !review.inside_package;', script)
+            self.assertIn("Download time: ${review.download_time}.", script)
 
     def test_download_review_and_detected_model_launch(self):
         with tempfile.TemporaryDirectory() as scratch:

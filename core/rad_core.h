@@ -687,11 +687,12 @@ enum class ReqState { Waiting, Running, Preempted, Finished, Failed, Cancelled }
  * starts any other way has no block. */
 /* Maximum token count of a multi-token BPE/SPM `<think>` or `</think>` sequence. */
 static constexpr int kReasoningMaxSeq = 16;
+static constexpr int kReasoningBudgetMaxSeq = 8;
 static constexpr int kReasoningMaxAlt = 8;
 
 /* The reasoning block's marker tokens, resolved once per request from the chat template's
  * reasoning_open / reasoning_close. A single-token marker sets `close >= 0` (`known() == true`,
- * preserving single-token thinking_budget contracts); a multi-token BPE/SPM marker leaves
+ * preserving single-token device contracts); a multi-token BPE/SPM marker leaves
  * `close == -1` while `close_len > 1` carries `close_seq[0..close_len-1]` (plus optional
  * boundary-glued first/last token variants such as `>\n`, `>\n\n`, `\n</`). */
 struct ReasoningSpan {
@@ -715,6 +716,11 @@ struct ReasoningSpan {
     uint8_t close_last_alt_n  = 0;
 
     bool known() const { return close >= 0; }
+    bool countable() const {
+        return known() || (effective_close_len() > 0 && effective_close_len() <= kReasoningBudgetMaxSeq &&
+                           (starts_open || (effective_open_len() > 0 &&
+                                            effective_open_len() <= kReasoningBudgetMaxSeq)));
+    }
     bool has_close_seq() const { return close >= 0 || close_len > 0; }
     int  effective_close_len() const {
         if (close_len > 0) return (int)close_len <= kReasoningMaxSeq ? (int)close_len : kReasoningMaxSeq;
@@ -856,7 +862,7 @@ struct ReasoningCount {
     int32_t close_hist[kReasoningMaxSeq] = {};
 
     void start(const ReasoningSpan& s, bool allow_multitoken = false) {
-        const bool ok = allow_multitoken ? s.has_close_seq() : s.known();
+        const bool ok = allow_multitoken ? s.has_close_seq() : s.countable();
         st = !ok ? Done : s.starts_open ? Think : Lead;
         tokens = body = 0;
         open_matched = close_matched = 0;
@@ -1889,6 +1895,10 @@ struct Config {
      * Brilliance: off by default (upstream: on) until an identity check on a served reasoning
      * model; opt in with `on`. */
     bool        defer_think_grammar = false;
+    /* Brilliance (issue #26) --grammar-mask-limit: the MiB one compiled grammar's precomputed
+     * masks may hold (sample/gbnf.h, kGbnfMaskLimitDefaultMiB..kGbnfMaskLimitMaxMiB); upstream's
+     * fixed limit is the default. */
+    int         grammar_mask_limit = 64;
     int         port = 8000;
     /* --api-key: the bearer key every request but the probes and the dashboard page must carry.
      * Empty serves without one. */

@@ -4,6 +4,6 @@
  * blank before the port. It is empty outside the looper build (RAD_QWEN4EXP_LOOP, plugin/looper),
  * so the stock plugin compiles the pre-port text. */
 #ifdef RAD_QWEN4EXP_LOOP
-#include "loop_qwen4exp.h"   /* the looped adapter's types (its own includes go at file scope) */
-#include "cascade.h"
+#include <loop/loop_qwen4exp.h>
+#include <loop/cascade.h>
 #endif

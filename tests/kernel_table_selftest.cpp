@@ -6,7 +6,7 @@
  * duplicate row names, and schema drift across plugins in milliseconds without needing a GPU. */
 #include "rad_abi.h"
 
-#include <dlfcn.h>
+#include "../core/plugin/plugin_dlopen.h"
 
 #include <cstdio>
 #include <cstring>
@@ -28,7 +28,7 @@ struct PluginView {
 
     bool open(const std::string& p) {
         path = p;
-        handle = dlopen(p.c_str(), RTLD_NOW | RTLD_LOCAL);
+        handle = rad::plugin_dlopen(p.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!handle) {
             std::fprintf(stderr, "FAIL %s: dlopen(RTLD_NOW) failed: %s\n", p.c_str(), dlerror());
             return false;

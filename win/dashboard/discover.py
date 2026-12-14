@@ -308,7 +308,8 @@ def profile_fit(item, adapters, host_total=None):
     same estimate as a model switch. Any other profile is checked against VRAM: its download (or the
     detected file on this PC), split over its cards, should be at most 1.5 times the smallest of those
     cards (KV cache and runtime need the rest of the room only when the weights are that small). Unknown
-    when this PC reports no usable card, or when the model's size isn't known."""
+    when this PC reports no usable card, when the model's size isn't known, or when an explicit
+    host pool cannot be checked against the process's post-staging pin room."""
     entry = (item.get("entries") or [{}])[0]
     tp = item_gpus(item)
     cards = model_cards(adapters)
@@ -330,24 +331,41 @@ def profile_fit(item, adapters, host_total=None):
     smaller = (f"Made for smaller cards: uses up to {round(cap / GIB)} GiB of each {round(smallest / GIB)} GiB card."
                if cap is not None and smallest >= 1.5 * cap else "")
     size = item.get("download_gib")
+    pool = item.get("host_pool_mib")
+    room = item.get("pin_room")
+    note = "Host memory estimated: machine report unavailable." if item.get("host_estimated") else ""
+    if type(pool) is int and pool > 0:
+        ranks = item.get("pin_ranks", 1)
+        per_process = (pool // ranks) << 20
+        if type(room) is int and per_process > room:
+            unit = " per rank" if ranks > 1 else ""
+            return {**result, "state": "short",
+                    "reason": f"Needs {per_process >> 20} MiB of pinned memory{unit}; "
+                              f"the pin cap leaves {room >> 20} MiB after staging."}
+        if type(room) is not int:
+            result.update(reason=(note + " Pin cap unknown.").strip(), pin_unknown=True)
     if entry.get("placement") == "expert_tiered":
         need = item.get("host_bytes")
         result["host_need_bytes"] = need
         if type(need) is int and type(host_total) is int and host_total < need:
             return {**result, "state": "short",
-                    "reason": f"Needs about {round(need / GIB)} GiB of system RAM (this PC has {round(host_total / GIB)} GiB)."}
+                    "reason": f"Needs about {round(need / GIB)} GiB of system RAM (this PC has {round(host_total / GIB)} GiB). {note}".strip()}
+        if result.get("pin_unknown"):
+            return result
         return {**result, "state": "fits",
-                "reason": " ".join(filter(None, ["Keeps part of the model in system RAM.", smaller]))}
+                "reason": " ".join(filter(None, ["Keeps part of the model in system RAM.", smaller, note]))}
     if not isinstance(size, (int, float)) or isinstance(size, bool) or size <= 0:
         detected = entry.get("detected_bytes")
         size = detected / GIB if type(detected) is int and detected > 0 else None
     if size is None:
-        return {**result, "reason": "Download size unknown."}
+        return {**result, "reason": ("Download size unknown. " + result["reason"]).strip()}
     need = size * GIB / tp
     result["need_bytes"] = int(size * GIB)
     if need > 1.5 * smallest:
         return {**result, "state": "short",
                 "reason": f"Needs more GPU memory: about {round(need / GIB)} GiB of weights per card on {round(smallest / GIB)} GiB cards."}
+    if result.get("pin_unknown"):
+        return result
     return {**result, "state": "fits", "reason": smaller}
 
 
@@ -364,10 +382,12 @@ def best_profile(entries, adapters, host_total=None, cards_needed=None):
         fit = profile_fit(entry, adapters, host_total)
         cap = entry.get("gpu_memory_mib")
         room = cap << 20 if type(cap) is int and cap > 0 and (cap << 20) < largest else largest
+        sized_for_card = type(cap) is int and 0 < (cap << 20) <= largest < 1.5 * (cap << 20)
         too_many = cards > 0 and facts["tp"] > cards
         too_few = cards_needed is not None and facts["tp"] < cards_needed
         return (bool(entry.get("pipeline")), too_many, fit["state"] == "short", too_few,
-                facts["source"] != "Built-in", not facts["recommended"], -room, facts["tp"], facts["profile"])
+                facts["source"] != "Built-in", not sized_for_card, not facts["recommended"], -room,
+                facts["tp"], facts["profile"])
     return min(entries, key=key)
 
 
@@ -394,6 +414,7 @@ def profile_facts(entry):
     return {"profile": entry["profile"], "title": entry["title"], "source": entry["source"],
             "recommended": bool(entry.get("recommended")), "tp": tp, "capability": entry["entries"][0]["capability"],
             "detected": bool(entry["entries"][0]["detected"]),
+            "unavailable": model.get("unavailable") if model else None,
             "repo": model["repo"].casefold() if model else None, "file": model["file"] if model else None,
             "family": found["key"] if found else None, "scale": scale(text),
             "companions": {(d["repo"].casefold(), d["file"]) for d in entry.get("downloads", [])
@@ -445,10 +466,12 @@ def describe(repo, profiles, plugins, adapters, host_total=None):
         chosen = choose_profile(exact_for_file, profiles, adapters, host_total, sizing["cards_needed"])
         action = {"mode": "profile", "profile": chosen["profile"], "title": chosen["title"],
                   "detected": chosen["detected"]}
+        if chosen["unavailable"] and not chosen["detected"]:
+            action = {"mode": None, "reason": chosen["unavailable"], "unavailable": True}
         # A shipped profile's own hint (its measured card count, host RAM or VRAM) beats the size rule,
         # and is the same one Local Models shows for that profile.
         shared = profile_fit(next(p for p in profiles if p["profile"] == chosen["profile"]), adapters, host_total)
-        if shared["state"] != "unknown":
+        if shared["state"] != "unknown" or shared.get("pin_unknown"):
             sizing = {**sizing, "state": shared["state"], "cards_needed": shared["cards_needed"],
                       "source": "profile", "reason": shared["reason"]}
     elif architecture != "supported":

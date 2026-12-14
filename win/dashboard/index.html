@@ -98,6 +98,12 @@
           <select id="chat-model" disabled><option value="">No model loaded</option></select>
           <button id="open-goose-settings" class="secondary" type="button">Goose settings</button>
           <button id="open-history" class="secondary" type="button">History</button>
+          <label class="sr-only" for="chat-mode">Chat mode</label>
+          <select id="chat-mode" aria-describedby="chat-mode-help" title="Chat is a plain chat. Switch to Agent for tools, subagents and extensions. Switching an open chat applies from your next message, and the model re-reads the conversation once.">
+            <option value="chat">Chat</option>
+            <option value="agent">Agent</option>
+          </select>
+          <span id="chat-mode-help" class="sr-only">Chat is a plain chat. Switch to Agent for tools, subagents and extensions, at about 2,400 more prompt tokens a turn. Switching an open chat applies from your next message, and the model re-reads the conversation once. New chats start in Chat.</span>
           <button id="clear-chat" class="secondary" type="button" aria-haspopup="dialog" disabled>New chat</button>
         </div>
         <div id="sandbox-history-actions" hidden></div>
@@ -250,7 +256,7 @@
             </div>
             <label class="fit-toggle" id="fit-toggle"><input type="checkbox" id="show-unfit"> Show models that need more hardware</label>
             <div id="scan-activity" class="scan-activity" hidden>
-              <p id="scan-scope" class="hint"></p>
+              <p id="scan-scope" class="hint" hidden></p>
               <p id="scan-progress" class="hint" role="status"></p>
               <button type="button" class="secondary" id="scan-cancel" hidden>Cancel scan</button>
             </div>
@@ -275,6 +281,7 @@
                 <button class="primary" id="review-download" type="button" hidden>Review download…</button>
               </div>
               <p id="load-blocked" class="hint"></p>
+              <div id="pipeline-command" class="pipeline-command" hidden><code id="pipeline-command-text"></code></div>
               <div class="load-options" role="group" aria-label="Load options">
                 <details id="device-picker">
                   <summary id="selected-devices">GPU</summary>
@@ -292,13 +299,13 @@
                 </details>
                 <details class="load-settings" id="load-settings">
                   <summary>Advanced</summary>
-                  <p class="hint terms">Context <span data-glossary="context"></span> Parallel requests <span data-glossary="parallel"></span> Drafting <span data-glossary="drafting"></span></p>
                   <div class="tuning">
-                    <label>Context tokens <input id="context" type="number" min="1" max="1048576" placeholder="Profile default"></label>
-                    <label>Parallel requests <input id="parallel" type="number" min="1" max="256" placeholder="Profile default"></label>
+                    <label>Context tokens <span data-glossary="context"></span> <input id="context" type="number" min="1" max="1048576" placeholder="Profile default"></label>
+                    <label>Parallel requests <span data-glossary="parallel"></span> <input id="parallel" type="number" min="1" max="256" placeholder="Profile default"></label>
                     <label>Engine port <input id="engine-port" type="number" min="1" max="65535" placeholder="Launcher default"></label>
-                    <label>Drafting <select id="drafting"><option value="default">Profile default</option><option value="off">Off</option></select></label>
+                    <label>Drafting <span data-glossary="drafting"></span> <select id="drafting"><option value="default">Profile default</option><option value="off">Off</option></select></label>
                   </div>
+                  <p id="context-hint" class="hint" hidden>Sandbox chat uses about 9K tokens before your first message. 16,384 or more leaves room to chat.</p>
                   <div class="api-settings">
                     <label><input type="checkbox" id="api-mode"> Enable local API</label>
                     <div id="api-auth-fields" hidden>
@@ -669,6 +676,7 @@
       <button id="check-destination" class="secondary" type="button">Check folder</button>
     </div>
     <p class="hint" id="download-space" role="status"></p>
+    <p class="hint" id="download-package" hidden>This folder is inside the Brilliance folder. Deleting the Brilliance folder deletes these models. To keep them apart, enter another folder and choose Check folder.</p>
     <div id="download-community" hidden>
       <p><strong>Community container, not tested with Brilliance.</strong></p>
       <p id="download-community-profile"></p>
@@ -677,6 +685,7 @@
     </div>
     <ul id="download-files"></ul>
     <p class="hint" id="download-size"></p>
+    <p class="hint" id="download-time" hidden></p>
     <p class="hint" id="download-fit" hidden></p>
     <button id="confirm-download" class="primary" type="button">Download &amp; load</button>
   </dialog>

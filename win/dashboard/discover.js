@@ -74,6 +74,10 @@ function renderRow(row) {
   const provenance = row.action.mode === "profile" ? "Brilliance profile available" :
     row.action.mode === "community" ? "Community container, not tested with Brilliance" : "";
   if (provenance) add(item, "p", provenance, `discover-provenance ${row.action.mode}`);
+  if (row.action.unavailable) {
+    add(item, "p", row.action.reason, "hint discover-reason");
+    return;
+  }
   const actions = add(item, "div", "", "discover-actions");
   const hub = add(actions, "a", "Open on Hugging Face ↗", "button-link quiet");
   hub.href = row.url;

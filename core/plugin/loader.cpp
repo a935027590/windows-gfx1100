@@ -4,7 +4,7 @@
 #include "registry.h"
 #include "../device/device.h"
 #include "../format/encoding.h"
-#include "abi_layout_compat.h"
+#include "plugin_abi_check.h"
 
 #include <dlfcn.h>
 #include <dirent.h>
@@ -16,6 +16,7 @@
 #include <cstdarg>
 #include <cstring>
 #if defined(_WIN32)
+#include "device/transport.h"
 #include <windows.h>   /* Brilliance: the PE delay-import table (missing_host_imports) */
 #endif
 
@@ -195,36 +196,8 @@ int Registry::stage_(const std::string& path, Staged* out) {
     }
 #endif
 
-    auto abi = dl_fn<uint32_t (*)(void)>(out->handle, "rad_plugin_abi_version");
-    if (!abi) {
-        err_("'%s' is not a radiance plugin: it exports no rad_plugin_abi_version", path.c_str());
-        unstage_(*out);
-        return RAD_E_ABI;
-    }
-    const uint32_t v = abi();
-    if (v != RAD_ABI_VERSION) {
-        /* Named by file, not RadPluginInfo::name: that struct's layout may differ across ABI
-         * versions. Both versions are printed so the operator can tell which side is stale. */
-        err_("plugin '%s' was built against ABI version %u; this engine is version %u -- refused",
-             path.c_str(), v, (unsigned)RAD_ABI_VERSION);
-        unstage_(*out);
-        return RAD_E_ABI;
-    }
-    /* One version can name two layouts (two trees bumping to the same number): the fingerprint
-     * of the structs as the plugin was compiled is checked against the engine's own. */
-    auto layout = dl_fn<uint64_t (*)(void)>(out->handle, "rad_plugin_abi_layout");
-    if (!layout) {
-        err_("plugin '%s' reports ABI version %u but exports no rad_plugin_abi_layout: rebuild it "
-             "against this engine's abi/ headers, with RAD_PLUGIN_ABI_LAYOUT_EXPORT once in it "
-             "(rad_abi_layout.h) -- refused", path.c_str(), v);
-        unstage_(*out);
-        return RAD_E_ABI;
-    }
-    if (const uint64_t theirs = layout(); !plugin_abi_layout_matches(theirs)) {
-        err_("plugin '%s' reports ABI version %u, this engine's, but was built against another "
-             "layout of it (fingerprint %016llx, this engine's %016llx): its abi/ headers and the "
-             "engine's disagree on a struct; rebuild it against this engine's -- refused",
-             path.c_str(), v, (unsigned long long)theirs, (unsigned long long)rad_abi_layout());
+    if (const auto check = check_open_plugin(out->handle); !check) {
+        err_("%s", check.message(out->handle, path.c_str()).c_str());
         unstage_(*out);
         return RAD_E_ABI;
     }
@@ -1170,6 +1143,9 @@ void Registry::close() {
         set_ = std::make_shared<Set>();
         return;
     }
+#if defined(_WIN32)
+    transport::retire(set_->plugins);
+#endif
     for (const QuantRow& q : set_->quants)
         if (q.info && q.info->decode) enc_remove_decoder(q.info->decode);
     /* Reverse load order: a later plugin may depend on state an earlier one established. */

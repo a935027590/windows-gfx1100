@@ -7,7 +7,7 @@
 # Brilliance (plugin/ernie55/UPSTREAM.md has the file map and the merge script):
 #  - RadianceErnie55's libr4d_ernie55 builds from the fork's own libr4d, which carries its ERNIE kernels.
 #    Here the shared libr4d is main's, and the files the fork changed sit in plugin/ernie55/libr4d. The
-#    configure step lays one over the other in the build tree (R4D_ERNIE55_DIR below), so the units, their
+#    configure step stages only reviewed inputs from ../overlay.tsv in the build tree, so the units, their
 #    headers and every quoted include resolve exactly as in the fork's single libr4d folder.
 #  - The fork's ten all-reduce and gather units (r4d_ar_*) are not built here: ERNIE's collectives come
 #    from libr4d, listed after this library in the ERNIE profiles. Core finds the collectives' gates,
@@ -38,26 +38,8 @@ if(NOT R4D_GPU_TARGETS)
 endif()
 string(REPLACE ";" " " R4D_ERNIE55_BUILD_TARGET "${R4D_GPU_TARGETS}")
 
-# Brilliance: the overlay. main's libr4d, then plugin/ernie55/libr4d over it. configure_file(COPYONLY)
-# rewrites a copy only when its source changed and makes every source a configure dependency, so an
-# edit to either folder re-runs the copy and rebuilds only what it touched.
-set(R4D_ERNIE55_SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../../../libr4d")
-set(R4D_ERNIE55_OVER   "${CMAKE_CURRENT_SOURCE_DIR}/../libr4d")
-set(R4D_ERNIE55_DIR    "${CMAKE_CURRENT_BINARY_DIR}/libr4d")
-file(GLOB _r4d_e55_shared RELATIVE "${R4D_ERNIE55_SHARED}" CONFIGURE_DEPENDS
-     "${R4D_ERNIE55_SHARED}/*.hip" "${R4D_ERNIE55_SHARED}/*.h" "${R4D_ERNIE55_SHARED}/*.cpp"
-     "${R4D_ERNIE55_SHARED}/*.inc")
-file(GLOB _r4d_e55_over RELATIVE "${R4D_ERNIE55_OVER}" CONFIGURE_DEPENDS
-     "${R4D_ERNIE55_OVER}/*.hip" "${R4D_ERNIE55_OVER}/*.h" "${R4D_ERNIE55_OVER}/*.cpp"
-     "${R4D_ERNIE55_OVER}/*.inc")
-foreach(f ${_r4d_e55_shared})
-  if(NOT f IN_LIST _r4d_e55_over)
-    configure_file("${R4D_ERNIE55_SHARED}/${f}" "${R4D_ERNIE55_DIR}/${f}" COPYONLY)
-  endif()
-endforeach()
-foreach(f ${_r4d_e55_over})
-  configure_file("${R4D_ERNIE55_OVER}/${f}" "${R4D_ERNIE55_DIR}/${f}" COPYONLY)
-endforeach()
+include("${CMAKE_CURRENT_LIST_DIR}/../../../win/cmake/BrillianceOverlay.cmake")
+brl_stage_overlay(ernie55 R4D_ERNIE55_DIR)
 
 set(R4D_ERNIE55_UNITS
   "r4d_hca|"
@@ -110,7 +92,7 @@ foreach(u ${R4D_ERNIE55_UNITS})
 endforeach()
 
 set(R4D_ERNIE55_DECLARATION
-  ${CMAKE_CURRENT_SOURCE_DIR}/r4d_ernie55_rows.cpp
+  ${R4D_ERNIE55_DIR}/r4d_ernie55_rows.cpp
   ${R4D_ERNIE55_DIR}/r4d_layout.cpp
   ${R4D_ERNIE55_DIR}/r4d_fp8_layout.cpp
   ${R4D_ERNIE55_DIR}/r4d_iqr_layout.cpp

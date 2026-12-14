@@ -10,6 +10,7 @@
 #include "rad_internal.h"
 
 #include <atomic>
+#include <barrier>
 #include <cerrno>
 #include <condition_variable>
 #include <cstdio>
@@ -828,21 +829,48 @@ TEST(concurrent_open_disk_in_same_dir_preserves_every_live_backing_file) {
     std::vector<CheckpointStore> stores(kThreads);
     std::vector<int> rcs(kThreads, RAD_E_IO);
     std::vector<std::thread> workers;
+    std::barrier start(kThreads);
     workers.reserve(kThreads);
     for (int t = 0; t < kThreads; ++t) {
         workers.emplace_back([&, t]() {
-            rcs[(size_t)t] = stores[(size_t)t].open_disk(td.path.c_str(), 4096, 2, 2);
+            start.arrive_and_wait();
+            rcs[(size_t)t] = stores[(size_t)t].open_disk(td.path.c_str(), 4096, 2, 2, false, t % 2 != 0);
         });
     }
     for (auto& w : workers) w.join();
 
-    for (int t = 0; t < kThreads; ++t) {
-        REQUIRE_EQ(rcs[(size_t)t], RAD_OK);
-        struct stat st{};
-        CHECK_EQ(::stat(stores[(size_t)t].disk_path().c_str(), &st), 0);
-        stores[(size_t)t].close();
+    CheckpointStore sweeper;
+    REQUIRE_EQ(sweeper.open_disk(td.path.c_str(), 4096, 2), RAD_OK);
+    for (int index = 0; index < kThreads; ++index) {
+        REQUIRE_EQ(rcs[index], RAD_OK);
+        const std::string path = stores[index].disk_path();
+        CHECK(std::filesystem::exists(path));
+        stores[index].close();
+        CHECK(!std::filesystem::exists(path));
     }
+    sweeper.close();
+    CHECK(std::filesystem::is_empty(td.path));
 }
+
+#if defined(_WIN32)
+TEST(checkpoint_sweep_preserves_live_file_through_directory_alias) {
+    TempDir td;
+    REQUIRE(!td.path.empty());
+    const std::string dir = td.path + "/Store";
+    REQUIRE(std::filesystem::create_directory(dir));
+    const std::string alias = td.path + "/STORE";
+    if (!std::filesystem::exists(alias)) return;
+    CheckpointStore live, sweeper;
+    REQUIRE_EQ(live.open_disk(dir.c_str(), 4096, 2), RAD_OK);
+    const std::string path = live.disk_path();
+    REQUIRE_EQ(sweeper.open_disk(alias.c_str(), 4096, 2), RAD_OK);
+    CHECK(std::filesystem::exists(path));
+    sweeper.close();
+    CHECK(std::filesystem::exists(path));
+    live.close();
+    CHECK(std::filesystem::is_empty(dir));
+}
+#endif
 
 }  /* namespace */
 

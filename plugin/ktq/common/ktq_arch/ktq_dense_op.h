@@ -814,31 +814,34 @@ inline void issue_ktq_proj(RadCtx* c, rad_op op, int64_t T,
     }
 }
 
-/* Helper to issue projection over a row slice [r0, r0 + rows) for multi-pass blocks. */
+/* Helper to issue projection over a row slice [r0, r0 + rows) for multi-pass blocks.
+ * When out_r0 >= 0, writes into [out_r0, out_r0 + rows) of out_act instead of [r0, r0 + rows). */
 inline void issue_ktq_proj_rows(RadCtx* c, rad_op op, int64_t rows, int64_t r0,
                                 const KtqDenseWeight& wt, rad_buf in_act, int64_t in_w,
-                                rad_buf out_act, int64_t out_w, const KtqAq* aq = nullptr) {
+                                rad_buf out_act, int64_t out_w, const KtqAq* aq = nullptr,
+                                int64_t out_r0 = -1) {
     using rad::arch::brow_slice;
+    const int64_t yr0 = out_r0 >= 0 ? out_r0 : r0;
     if (wt.is_ktq && aq) {
         const int64_t aw = aq->x_width > 0 ? aq->x_width : in_w;
         RAD_ISSUE_N(c, op, rows, brow_slice(aq->x, r0, rows, aw),
                     RAD_W(wt.w_codes), RAD_W(wt.w_suh), RAD_W(wt.w_svh),
                     wt.w_suh1 ? RAD_W(wt.w_suh1) : RAD_NONE,
-                    brow_slice(out_act, r0, rows, out_w),
+                    brow_slice(out_act, yr0, rows, out_w),
                     rad::arch::brows(aq->xb_buf_at(rows) ? aq->aq_xb : aq->aq, rows));
     } else if (wt.is_ktq) {
         if (wt.w_suh1) {
             RAD_ISSUE_N(c, op, rows, brow_slice(in_act, r0, rows, in_w),
                         RAD_W(wt.w_codes), RAD_W(wt.w_suh), RAD_W(wt.w_svh), RAD_W(wt.w_suh1),
-                        brow_slice(out_act, r0, rows, out_w));
+                        brow_slice(out_act, yr0, rows, out_w));
         } else {
             RAD_ISSUE_N(c, op, rows, brow_slice(in_act, r0, rows, in_w),
                         RAD_W(wt.w_codes), RAD_W(wt.w_suh), RAD_W(wt.w_svh), RAD_NONE,
-                        brow_slice(out_act, r0, rows, out_w));
+                        brow_slice(out_act, yr0, rows, out_w));
         }
     } else {
         RAD_ISSUE_N(c, op, rows, brow_slice(in_act, r0, rows, in_w),
-                    RAD_W(wt.w_bf16), brow_slice(out_act, r0, rows, out_w));
+                    RAD_W(wt.w_bf16), brow_slice(out_act, yr0, rows, out_w));
     }
 }
 

@@ -526,6 +526,25 @@ Pearcenator. Brilliance leaves out its all-reduce wire changes, its expert prefe
 mHC kernels and the performance-only changes to kernels other models share; win/SUPPORT.md
 lists what was left out.
 
+Qwen4-35B-A3B kernels (RadianceQwen4)
+-------------------------------------
+
+The bf16 hyper-connection kernels (Forms G/S/B3) and the int8 GEMM forms (KW=8, several-weight
+M <= 64) for Qwen4-35B-A3B on RDNA4, built as the separate kernel library libr4d_qwen4
+(plugin/qwen4, share/radiance-qwen4 in the package), with a test fix in r4d_selftest.cpp, were
+ported into Brilliance from Code000-211/RadianceQwen4 (https://github.com/Code000-211/RadianceQwen4)
+at commit bcb16740. It is a fork of radiance under the Apache License 2.0, by Code000 and its
+contributors. Brilliance leaves out its all-reduce and libgeneric changes, its AQL chaining and
+its CI; plugin/qwen4/UPSTREAM.md lists what was left out.
+
+CAST v4 steering (RadianceOpenCast)
+-----------------------------------
+
+The opencast kernel plugin and ocast_cli.py come from Code000-211/RadianceOpenCast
+(https://github.com/Code000-211/RadianceOpenCast), commit ce0fb9c0. Copyright 2026
+RadianceOpenCast Contributors. Apache License 2.0, see win/licenses/RadianceOpenCast.LICENSE.
+Brilliance adapts the build, HIP indexing and bundle checks; see plugin/opencast/UPSTREAM.md.
+
 Ling EXL3
 ---------
 
@@ -557,7 +576,7 @@ applies the file, not the file or its directions.
 Radiance Looper
 ---------------
 
-arch/common/rad_loop_hook.h, arch/qwen4exp_fp8/loop/ and plugin/looper/loopk/ come from Radiance Looper
+arch/common/rad_loop_hook.h, plugin/looper/arch/qwen4exp_fp8/loop/ and plugin/looper/loopk/ come from Radiance Looper
 (https://github.com/adamczhang/Radiance-Looper, commit 51df99a0), a fork of radiance under the same
 Apache-2.0 licence, copyright Deadcode and the radiance contributors. Brilliance builds them as the
 separate looper plugin home (plugin/looper, share/radiance-looper in the package). The flash-next

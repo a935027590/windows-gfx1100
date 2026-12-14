@@ -56,7 +56,7 @@ int Engine::run_server() {
      * last stage holds the layers after the cut), so it cannot answer logprobs; its answer is
      * never a client's (win\tools\pipe_proxy.py answers with the last stage's, which has them). */
     if (pipe_role() == 1) sched_bridge.set_prep(pipe_first_stage_prep);
-    if (pipe_role() == 2)   /* the pipeline prototype's mirror (Engine::pipe_park) */
+    if (pipe_role() == 2)   /* PP2XTP2 (hugypufy): the pipeline prototype's mirror (Engine::pipe_park) */
         sched_bridge.set_intake(
             [this](std::unique_ptr<Request>& r) { return pipe_park(std::move(r)); },
             [this](uint64_t id) { return pipe_unpark(id); });
@@ -540,6 +540,7 @@ int Engine::run_server() {
     o.keyless_remote_access = cfg_.keyless_remote_access;
     o.trusted_proxies = cfg_.trusted_proxies;
     o.max_seqs = cfg_.max_seqs;
+    o.vram_fit_notice = vram_fit_notice_;
     /* `n` fans one request out over the batch, so the default scales with --max-num-seqs; the
      * floor of 8 keeps a small batch from refusing what it would queue. */
     o.max_n    = cfg_.max_n > 0 ? (int)cfg_.max_n : (int)std::max<int64_t>(o.max_n, cfg_.max_seqs);

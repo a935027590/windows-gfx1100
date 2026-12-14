@@ -118,7 +118,7 @@ int Engine::configure_kv() {
     for (auto& r : ranks_) kvstream_host_add(&stream_host, r->kv);
     if (stream_host.sum.host_bytes > 0) {
         const int64_t MiB = (int64_t)1 << 20;
-        int64_t still = cfg_.prefix_cache_mib * MiB;
+        int64_t still = cfg_.prefix_cache_mib * MiB + late_step_host_bytes_;
         for (auto& r : ranks_) still += arena_host_bytes(r->program);
         if (cfg_.checkpoint_slots > 0) {
             int64_t slot = 0;
@@ -246,9 +246,9 @@ int Engine::configure_kv() {
                 if (!sized) return refuse_disk("exceeds addressable file size");
                 std::string why, guard_why;
                 const int64_t marg = host_reserve_for_floor(
-                    stage_bytes, lockable_bytes(0, host_headroom_bytes(), &guard_why),
+                    stage_bytes, lockable_bytes(late_step_host_bytes_, host_headroom_bytes(), &guard_why),
                     host_headroom_bytes());
-                if (!lockable_room(stage_bytes, 0, marg, false, &why))
+                if (!lockable_room(stage_bytes, late_step_host_bytes_, marg, false, &why))
                     return refuse_disk("staging ring does not fit in pinned host memory: " + why);
                 const bool force_buffered = cfg_.checkpoint_io == "buffered";
                 const int drc = ck_store_.open_disk(cfg_.checkpoint_dir.c_str(), slot, n,
@@ -287,9 +287,9 @@ int Engine::configure_kv() {
                 std::string guard_why;
                 const int64_t want_bytes = slot * n;
                 const int64_t marg = host_reserve_for_floor(
-                    want_bytes, lockable_bytes(0, host_headroom_bytes(), &guard_why),
+                    want_bytes, lockable_bytes(late_step_host_bytes_, host_headroom_bytes(), &guard_why),
                     host_headroom_bytes());
-                if (!lockable_room(want_bytes, 0, marg, false, &why))
+                if (!lockable_room(want_bytes, late_step_host_bytes_, marg, false, &why))
                     return refuse("does not fit: " + why);
                 if (ck_store_.open(slot, slot * n) != RAD_OK)
                     return refuse(std::string("the host did not pin: ") + rad_dev_last_error());

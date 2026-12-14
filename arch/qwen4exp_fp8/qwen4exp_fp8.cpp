@@ -1160,12 +1160,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     }
     m.b_inj = decl_b(b, nm.f("hc_inj"), g.act_dtype, {T, m.hccfg.hc});
     m.b_inj2 = decl_b(b, nm.f("hc_inj2"), g.act_dtype, {T, m.hccfg.hc});
-    /* Brilliance: the TP2 host pipe writes both connections' gains from either lane; since
-     * upstream's hc_write_read (#844) the feed-forward connection's are b_inj2. */
-    if (m.tp2_host_pipe) {
-        RAD_ARCH_TRY(rad_buf_concurrent(b, m.b_inj));
-        RAD_ARCH_TRY(rad_buf_concurrent(b, m.b_inj2));
-    }
+    RAD_ARCH_TRY(rad_buf_concurrent(b, m.b_inj));
+    RAD_ARCH_TRY(rad_buf_concurrent(b, m.b_inj2));
 
     m.b_qg     = decl_b(b, nm.f("attn_qg"),  g.act_dtype, {T, g.n_head, 2 * g.head_dim});
     m.b_k      = decl_b(b, nm.f("attn_k"),   g.act_dtype, {T, kv_dim});
@@ -2743,7 +2739,7 @@ static void step(RadCtx* c, const RadBatch* batch) {
         step_serial(c, batch, m, pcu);
     }
 
-    if (m.pipe_stages > 1 && !m.pipe_last) return;  // PP2XTP2: hugypufy
+    if (m.pipe_stages > 1 && !m.pipe_last) { m.calib.after_step(c, T); return; }  // PP2XTP2: hugypufy
     /* On a trunk step, output_hc is row-independent and nothing after it reads `a_x.x` unless a
      * DFlash2 tap or lm_head calibration site reads the final layer. Skip output_hc when no rows
      * are sampled and gather the wide stream first on sparse chunks (0 < n_out < T). Always

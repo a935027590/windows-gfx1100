@@ -202,6 +202,7 @@ try {
   assert(fitting.every((row) => row.badge === "Fits this PC"), JSON.stringify(fitting));
   assert(!fitting.some((row) => row.profile === "flashnext-4card"), "a 4-card profile shown on a one-card PC");
   assert(fitting.find((row) => row.profile === "minicpm5-2b-1card")?.start, "starter not marked");
+  assert.equal(await text("#model-list > p.hint"), "Host memory estimated: machine report unavailable. Pin caps are unknown.");
   assert.match(await evalPage(`[...document.querySelectorAll("#model-list p.hint")].map((n) => n.textContent).join(" ")`),
     /1 model that needs more hardware is hidden\./);
   await evalPage($("#show-unfit") + ".click()");
@@ -212,6 +213,7 @@ try {
   await evalPage($("#show-unfit") + ".click()");
   await evalPage(`${$('[data-filter="detected"]')}.click()`);
   assert.match(await text("#model-list"), /^No model files on this PC yet\./);
+  assert.doesNotMatch(await text("#model-list"), /Host memory estimated|Pin caps/);
   assert(!(await visible("#fit-toggle")), "the filter shows outside Recommended");
   await evalPage(`${$('[data-filter="recommended"]')}.click()`);
   pass("fit-badges", `${fitting.length} fit, 4-card hidden then "${four.reason}"`);
@@ -281,6 +283,86 @@ try {
   assert(await evalPage($("#launch-message") + ".classList.contains('error')"));
   assert(!(await visible("#load-progress")));
   pass("load-failure-cause", "vram cause and next step");
+
+  // 9b. Small contexts: the hint under Context tokens below 16,384 (typed or the profile's default), and
+  // the Sandbox notice for a loaded context below 12,288 (can't chat) or 20,480 (short chats only).
+  await open({ "/api/catalog": `(c) => { const p = c.profiles.find((x) => x.profile === "minicpm5-2b-1card");
+    p.entries[0].defaults["max-model-len"] = 8192; return c; }` }, "#models");
+  await wait(async () => (await evalPage(`document.querySelectorAll("#model-list .catalog-row").length`)) > 0, "list (context hint)");
+  await evalPage(`${$('[data-filter="all"]')}.click()`);
+  await evalPage(`document.querySelector('#model-list .catalog-row[data-profile="minicpm5-2b-1card"]').click()`);
+  await evalPage($("#load-settings") + ".open = true");
+  const hint = async (value) => {
+    await evalPage(`(() => { const f = ${$("#context")}; f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event("input")); })()`);
+    return visible("#context-hint");
+  };
+  assert.equal(await evalPage($("#context") + ".placeholder"), "8192");
+  assert(await hint(""), "the profile's 8,192 default shows the hint");
+  assert(!(await hint("32768")), "32,768 typed hides the hint");
+  assert(await hint("16383"), "16,383 typed shows the hint");
+  assert(!(await hint("16384")), "16,384 typed hides the hint");
+  assert.match(await text("#context-hint"), /about 9K tokens before your first message/);
+  const withContext = (tokens) => `(c) => c && ({ ...c, local: true, model_context: ${tokens} })`;
+  const notices = {};
+  for (const tokens of [8192, 16384, 32768]) {
+    await open({ "/api/chat": withContext(tokens) }, "#chat");
+    await delay(400);
+    notices[tokens] = await visible("#context-size-note") ? await text("#context-size-note") : "";
+  }
+  assert.match(notices[8192], /^This model is loaded with 8,192 tokens of context\. .*replies will fail/, notices[8192]);
+  assert.match(notices[16384], /^This model is loaded with 16,384 tokens of context, enough for short chats only/, notices[16384]);
+  assert.equal(notices[32768], "");
+  await open({ "/api/chat": withContext(8192) }, "#chat");
+  await wait(() => visible("#context-size-note"), "small-context notice");
+  await evalPage($("#context-size-note button") + ".click()");
+  await wait(async () => await evalPage("location.hash") === "#models" && await evalPage($("#load-settings") + ".open"), "Local Models with Advanced open");
+  pass("small-context-warnings", "hint at <16,384; notice at 8,192 and 16,384, none at 32,768; button opens Advanced");
+
+  // 9c. The first start of a build says why it can be slow, once 30 s have passed with no phase or bytes.
+  const firstStart = (seconds) => `(s) => ({ ...s, stage: "loading", ready: false, message: "Starting the model. Chat opens when it is ready.",
+    load_elapsed: ${seconds}, load_progress: null, first_build_start: true })`;
+  await open({ "/api/status": firstStart(12) }, "#running-model");
+  await wait(() => visible("#load-progress"), "load progress (first start)");
+  assert.equal(await text("#load-detail"), "12 s so far");
+  await open({ "/api/status": firstStart(45) }, "#running-model");
+  const note = await wait(async () => { const t = await text("#load-detail"); return /Windows security/.test(t) && t; }, "first-start note");
+  assert.equal(note, "45 s so far · The first start after installing can take about two minutes while Windows security checks the new files.");
+  pass("first-start-note", note);
+
+  // 9d. A stop that outlasted stop-server.ps1's wait stays "Stopping", with the time and no Stop to press again.
+  const stopping = `(s) => ({ ...s, stage: "stopping", ready: false, can_stop: false, can_start: false,
+    message: "The engine is finishing its work and freeing the cards.", stop_elapsed: 185, stop_waiting: true,
+    active: { profile: "minicpm5-2b-1card", model: "minicpm5-2b", title: "MiniCPM5-2B", requested_buses: [], port: 8000,
+      devices: [], model_vram: {}, chat_model: "", monitor: "", monitor_key: "" } })`;
+  await open({ "/api/status": stopping }, "#running-model");
+  const still = await wait(async () => { const t = await text("#launch-message"); return /^Still stopping/.test(t) && t; }, "still stopping");
+  assert.equal(still, "Still stopping · 3 min 5 s so far. The engine is finishing its work and freeing the cards.");
+  assert(!(await visible("#load-progress")), "a stop is not shown as a load");
+  assert(await evalPage($("#stop") + ".disabled"), "Stop is not offered again");
+  assert.equal(await text("#connection"), "Stopping");
+  pass("still-stopping", still);
+
+  // 9e. A refused API-key reference clears as soon as the user edits the key field.
+  await open({}, "#models");
+  await evalPage(`(() => { const m = ${$("#launch-message")}; m.textContent = "API mode needs a user-managed key. Enter env:VARIABLE or file:PATH, or set api_key in Brilliance settings."; m.classList.add("error"); })()`);
+  await evalPage(`(() => { const f = ${$("#api-auth")}; f.value = "env:MY_KEY"; f.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  const cleared = await evalPage(`({ text: ${$("#launch-message")}.textContent, error: ${$("#launch-message")}.classList.contains("error") })`);
+  assert.deepEqual(cleared, { text: "", error: false });
+  await evalPage(`(() => { const m = ${$("#launch-message")}; m.textContent = "Another error the key field does not fix."; m.classList.add("error"); })()`);
+  await evalPage(`${$("#api-auth")}.dispatchEvent(new Event("input", { bubbles: true }))`);
+  assert.equal(await text("#launch-message"), "Another error the key field does not fix.");
+  pass("key-refusal-clears", "cleared on key input; other errors kept");
+
+  // 9f. New chats default to Chat: no / and @ hints in the composer; Agent brings them back.
+  await open({}, "#chat");
+  assert.equal(await evalPage($("#chat-mode") + ".value"), "chat");
+  const chatHint = await evalPage($("#prompt") + ".placeholder");
+  assert.match(chatHint, /^Message /);
+  assert.doesNotMatch(chatHint, /commands|@ files/);
+  await evalPage(`(() => { const s = ${$("#chat-mode")}; s.value = "agent"; s.dispatchEvent(new Event("change")); })()`);
+  assert.equal(await evalPage($("#prompt") + ".placeholder"), "Message Goose · / commands · @ files");
+  assert.match(await evalPage(`document.getElementById(${$("#chat-mode")}.getAttribute("aria-describedby")).textContent`), /plain chat\. Switch to Agent for tools, subagents and extensions.*Switching an open chat applies from your next message, and the model re-reads the conversation once\. New chats start in Chat\./);
+  pass("chat-mode-choice", `Chat default ("${chatHint}"), Agent shows the / and @ hints`);
 
   // 10. Layout: 1280 px and 390 px, no horizontal scroll, dark, the first-run card and the list inside.
   for (const [width, height, mobile] of [[1280, 900, false], [390, 844, true]]) {

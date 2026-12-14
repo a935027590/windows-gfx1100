@@ -3870,6 +3870,49 @@ TEST(a_four_bit_layer_serves_its_plain_experts_beside_the_rest) {
     CHECK_EQ(qwen4exp_fp8::g_model[0].moecfg.expert_bf16, 0);
 }
 
+TEST(pp2xtp2_sizing_declares_only_the_stage_layers_on_both_tensor_ranks) {
+    const auto meta = qwen4exp_meta();
+    for (int stage : { 0, 1 }) {
+        ScopedEnv stage_env("RADIANCE_PIPE_STAGE", stage == 0 ? "0/2" : "1/2");
+        for (bool use_default : { true, false }) {
+            ScopedEnv cut_env("RADIANCE_PIPE_CUT", use_default ? "" : "3");
+            ScopedEnv ring_env("RADIANCE_PIPE_RING", use_default ? "2" : "16");
+            const int cut = use_default ? meta.n_layers / 2 : 3;
+            for (int rank : { 0, 1 }) {
+                RadBuildCtx build = qwen4exp_ctx(rank, 2, 32);
+                build.shape_probe = 1;
+                RadBuilder graph;
+                REQUIRE_EQ(qwen4exp_fp8::declare(&graph, &meta, &build), RAD_OK);
+                for (int layer = 0; layer < meta.n_layers; ++layer) {
+                    const auto weight = "blk." + std::to_string(layer) + ".attn_hc_norm.weight";
+                    CHECK_EQ(find_w(graph, weight) != nullptr, stage == 0 ? layer < cut : layer >= cut);
+                }
+            }
+        }
+    }
+}
+
+TEST(pp2xtp2_sizing_rejects_invalid_stage_cut_ring_and_rank) {
+    const auto meta = qwen4exp_meta();
+    auto probe = [&](const char* stage, const char* cut, const char* ring, int rank) {
+        ScopedEnv stage_env("RADIANCE_PIPE_STAGE", stage);
+        ScopedEnv cut_env("RADIANCE_PIPE_CUT", cut);
+        ScopedEnv ring_env("RADIANCE_PIPE_RING", ring);
+        RadBuildCtx build = qwen4exp_ctx(rank, 2, 32);
+        build.shape_probe = 1;
+        RadBuilder graph;
+        return qwen4exp_fp8::declare(&graph, &meta, &build);
+    };
+    for (const char* stage : { "0/1", "0/3", "2/2", "-1/2", "0:2", "1/2x" })
+        CHECK_EQ(probe(stage, "3", "4", 0), RAD_E_INVAL);
+    for (const char* cut : { "0", "8", "3x" })
+        CHECK_EQ(probe("0/2", cut, "4", 0), RAD_E_INVAL);
+    for (const char* ring : { "1", "17" })
+        CHECK_EQ(probe("1/2", "3", ring, 1), RAD_E_INVAL);
+    CHECK_EQ(probe("0/2", "3", "4", -1), RAD_E_INVAL);
+    CHECK_EQ(probe("1/2", "3", "4", rad::arch::MAX_RANKS), RAD_E_INVAL);
+}
+
 TEST(a_sizing_declare_leaves_the_step_state_alone_and_shrinks_only_rows) {
     (void)&qwen4exp_fp8::step;     /* included for its declare */
     RadModelMeta meta = qwen4exp_meta();
@@ -15170,10 +15213,10 @@ struct ArchCases {
             qwen35moe_fp8::step, 3, {}, 0x325d0299495a0dd8ull);
         add("qwen4exp_fp8", [this](RadBuilder* b) {
                 auto c = q4_ctx(0, 1); return qwen4exp_fp8::declare(b, &q4, &c); },
-            qwen4exp_fp8::step, 3, {}, 0x5cbee90621d0a625ull);
+            qwen4exp_fp8::step, 3, {}, 0x97ebb0a645d99be6ull);
         add("qwen4exp_fp8, two ranks", [this](RadBuilder* b) {
                 auto c = q4_ctx(0, 2); return qwen4exp_fp8::declare(b, &q4, &c); },
-            nullptr, 3, { "ar_hc_write" }, 0x08b79c60f145f4beull);
+            nullptr, 3, { "ar_hc_write" }, 0x82aec0539f1e6ebdull);
         /* The cache dtype stated rather than left to the plugin's default. The streamed store and
          * the prologue that folds it are declared only where the vocabulary has them, and both are
          * written at the KV group's dtype -- bf16 being the copy-only one, and it is what
@@ -15185,7 +15228,7 @@ struct ArchCases {
                 auto c = q4_ctx(0, 1);
                 c.kv_dtype = RAD_BF16;
                 return qwen4exp_fp8::declare(b, &q4, &c); },
-            qwen4exp_fp8::step, 3, {}, 0x5cbee90621d0a625ull);
+            qwen4exp_fp8::step, 3, {}, 0x97ebb0a645d99be6ull);
         add("lfm2_bf16", [this, sc](RadBuilder* b) {
                 auto c = sc(1, 0); return lfm2_bf16::declare(b, &lfm, &c); },
             lfm2_bf16::step, 0, {}, 0x5bce917918dbd478ull);
@@ -16021,6 +16064,31 @@ TEST(the_rotated_expert_gate_runs_its_chain_where_gated_had_quant_fp8_is_not_ser
     for (size_t i = 0; i + 1 < ops.size(); ++i)
         pairs += ops[i] == "silu_mul" && ops[i + 1] == "had_quant_act_fp8";
     CHECK(pairs >= 8);
+}
+
+TEST(qwen4exp_final_layer_keeps_both_injection_buffers_live_without_fusion) {
+    MetaKV fixture = q4_small();
+    RadModelMeta meta = *fixture.meta();
+    meta.n_layers = 4;
+    RadBuilder builder;
+    builder.undeclared.insert("hc_write_read");
+    builder.undeclared.insert("hc_write_gather");
+    RadBuildCtx ctx = qwen4exp_ctx(0, 1, 64, 2, 0, 65536);
+    REQUIRE_EQ(qwen4exp_fp8::declare(&builder, &meta, &ctx), RAD_OK);
+    const auto live = liveness(builder);
+    const auto& model = qwen4exp_fp8::g_model[0];
+    CHECK(model.b_inj != model.b_inj2);
+    for (rad_buf handle : {model.b_inj, model.b_inj2}) {
+        REQUIRE(handle != RAD_NULL_HANDLE);
+        CHECK_EQ(std::count(builder.concurrent.begin(), builder.concurrent.end(), handle), 1);
+        CHECK_EQ(live.at(handle).lo, 0);
+        CHECK_EQ(live.at(handle).hi, (int32_t)builder.ops.size());
+    }
+    const auto decode = kit(builder, {1}, {});
+    const auto passes = run_passes(builder, qwen4exp_fp8::step, {decode.get()});
+    CHECK_PASSES(builder, passes);
+    CHECK(!issues_of(builder, *passes[0], "hc_write").empty());
+    CHECK(issues_of(builder, *passes[0], "hc_write_read").empty());
 }
 
 /* Where no loaded kernel plugin declares hc_write_read (e.g. libhalo on Strix Halo, libr3d, or
@@ -16925,11 +16993,11 @@ TEST(a_4096_budget_without_a_span_is_the_pinned_graph_and_steps) {
          * front of q|gate, the indexer's keys behind the attention's launches and, at the verify,
          * the shared down projection in front of the routed one. Prefill and mixed steps, past
          * the bound, issue everything a layer in declared order. */
-        { "qwen4exp_fp8", 1, 0, 0xeb1d4dd7462e0d4eull, 0xf82671c90eebeaa0ull },
-        { "qwen4exp_fp8", 2, 0, 0x126058a67e497d22ull, 0x2eb67fcc4952049dull },
-        { "qwen4exp_fp8", 2, 1, 0x2f684d5e5c99237dull, 0x60bdc7ce8738b29bull },
-        { "qwen4exp_fp8", 4, 0, 0xf24aa7810ca5bc4cull, 0xbf0a79a2efce2af9ull },
-        { "qwen4exp_fp8", 4, 3, 0x37ada30204fc3a3aull, 0xd6548131665ff679ull },
+        { "qwen4exp_fp8", 1, 0, 0x5eccbf1f7e6613cdull, 0xf82671c90eebeaa0ull },
+        { "qwen4exp_fp8", 2, 0, 0x89ea8c97cf11ad21ull, 0x2eb67fcc4952049dull },
+        { "qwen4exp_fp8", 2, 1, 0x59176d90f8a3233eull, 0x60bdc7ce8738b29bull },
+        { "qwen4exp_fp8", 4, 0, 0x4740a14c3f4bc7cfull, 0xbf0a79a2efce2af9ull },
+        { "qwen4exp_fp8", 4, 3, 0x07e82a69390f6439ull, 0xd6548131665ff679ull },
         { "qwen35_fp8", 1, 0, 0x0f08ba5027cba71aull, 0xa7ec3cf6252cd441ull },
         { "qwen35_fp8", 2, 1, 0xe7780f241685a18bull, 0xdd5d65ef158c4136ull },
         { "qwen35moe_fp8", 1, 0, 0xb1e6173bd121dc2aull, 0x2b5989b2a6dbc7dfull },
@@ -18852,6 +18920,32 @@ MetaKV qwenimageeditplus_meta() {
 }
 
 }  /* namespace */
+
+TEST(qwenimageeditplus_collectives_follow_the_tp_wire_policy) {
+    MetaKV meta = qwenimageeditplus_meta();
+    meta.m.n_head = 14;
+    meta.m.n_head_kv = 2;
+    meta.m.n_embd = 1792;
+    meta.m.n_ff = 512;
+    meta.set("vision_config.out_hidden_size", "1792");
+    for (int world : {1, 2}) for (int rank = 0; rank < world; ++rank) for (int lossy : {0, 1}) {
+        RadBuilder builder;
+        RadBuildCtx ctx = qimg_ctx(rank, world, lossy);
+        ctx.gen_max_pixels = 512 * 512;
+        ctx.gen_max_refs = 1;
+        ctx.max_enc_patches = qwenimageeditplus::kVitPatchesMax;
+        ctx.max_tok = 2048;
+        REQUIRE_EQ(qwenimageeditplus::declare(&builder, meta.meta(), &ctx), RAD_OK);
+        CHECK_EQ(count_op(builder, "all_reduce"), world == 1 ? 0 : 12);
+        for (const RecOp& op : builder.ops) {
+            if (op.op != "all_reduce") continue;
+            CHECK(param(&op, "row") == nullptr);
+            CHECK_EQ(pint(&op, "world_size"), 2LL);
+            CHECK_EQ(pint(&op, "exact"), lossy ? 0LL : 1LL);
+            CHECK_EQ(pint(&op, "min_bytes"), 64LL * 1024);
+        }
+    }
+}
 
 TEST(qwenimageeditplus_probe_and_declare_wire_dual_res_vit_dual_stream_dit_and_renorm) {
     MetaKV mk = qwenimageeditplus_meta();

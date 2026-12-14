@@ -97,6 +97,8 @@ class FailureCauseTests(unittest.TestCase):
     def test_known_causes(self):
         cases = {
             "port": "E server: cannot bind 127.0.0.1:8000: the port is already in use; another server is listening",
+            "path": "serve-bg: stopped: Brilliance can't start from a folder whose path contains ! or %: "
+                    "C:\\Apps\\Brilliance!\\bin. Move or rename the folder.",
             "key": "-ApiKey takes 'off', 'env:NAME' or 'file:PATH' (a key itself does not belong on a command line)",
             "architecture": "E no architecture plugin claims 'qwen9'. C:/b/share/radiance/architectures offers: gemma4",
             "missing-file": "throw: -Model D:/x/model.rad: no such file",
@@ -302,7 +304,7 @@ class QolBrowserTests(unittest.TestCase):
         print(call.stderr, file=sys.stderr)
         self.assertEqual(call.returncode, 0, call.stdout + call.stderr)
         report = json.loads(call.stdout.strip().splitlines()[-1])
-        self.assertEqual(len(report["results"]), 11, report)
+        self.assertEqual(len(report["results"]), 16, report)
         self.assertEqual(report["launch_calls"], 0)
         self.assertTrue(all(report[f"screenshot_{where}_{width}"] for where in ("chat", "models") for width in (1280, 390)))
         # Nothing was downloaded or started.

@@ -2272,7 +2272,7 @@ int Engine::load_weights() {
         int64_t ram = 0;
         for (const auto& r : ranks_) ram += r->plan.ram_bytes;
         if (ram > 0) {
-            RAD_TRY(expert_tier_admission(cfg_, 0, ram, relay_scratch_bound(cfg_.tp),
+            RAD_TRY(expert_tier_admission(cfg_, late_step_host_bytes_, ram, relay_scratch_bound(cfg_.tp),
                                           "before the RAM store"));
             for (auto& r : ranks_) {
                 LogRank lr(r->index);

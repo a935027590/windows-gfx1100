@@ -23,6 +23,10 @@ CAUSES = (
                         r"address already in use|WSAEADDRINUSE", re.I),
      "Another program is already using the engine port.",
      "Stop the other server, or choose another Engine port under Advanced load settings."),
+    # serve-bg.ps1 refuses a bin, profile or log path with '!' or '%' (cmd /v:on would expand it).
+    ("path", re.compile(r"can't start from a folder whose path contains ! or %", re.I),
+     "Brilliance can't start from a folder whose path contains ! or %.",
+     "Move or rename the folder."),
     ("key", re.compile(r"invalid api key|API mode needs a user-managed key|-ApiKey takes|The API key must be|"
                        r"API key file could not be read|is not set in this shell, so there is no key", re.I),
      "The local API key couldn't be used.",

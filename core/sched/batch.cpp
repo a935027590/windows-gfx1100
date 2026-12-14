@@ -220,6 +220,17 @@ void BatchBuilder::size_set(Set& s, const std::vector<KVGroupInfo>& groups) {
     carve(s, nullptr);
 }
 
+int64_t BatchBuilder::ring_bytes(const Set& set, int64_t* ranges) const {
+    int64_t worst_pay = 0;
+    for (const Group& group : set.groups)
+        worst_pay += max_seqs_ * group.max_blocks * (int64_t)sizeof(int32_t);
+    const int64_t worst_ranges = worst_pay / k_range_max + max_seqs_ * (int64_t)set.groups.size() + 1;
+    if (ranges) *ranges = worst_ranges;
+    const int64_t overhead = worst_ranges * (int64_t)sizeof(RadCopyRange) + k_carve_align;
+    if (set.host_bytes > INT64_MAX / kRingBuilds - overhead) return -1;
+    return kRingBuilds * (set.host_bytes + overhead);
+}
+
 int BatchBuilder::alloc_set(Set& s, const std::vector<KVGroupInfo>& groups) {
     size_set(s, groups);
 
@@ -242,11 +253,10 @@ int BatchBuilder::alloc_set(Set& s, const std::vector<KVGroupInfo>& groups) {
      * uploads): two steps of builds fit with room over. A decode build's span is far smaller than
      * the worst case, so many more fit; this is pinned host memory only, the device slab stays
      * one build. */
-    int64_t worst_pay = 0;
-    for (const Group& g : s.groups) worst_pay += max_seqs_ * g.max_blocks * (int64_t)sizeof(int32_t);
-    const int64_t worst_ranges = worst_pay / k_range_max + max_seqs_ * (int64_t)s.groups.size() + 1;
+    int64_t worst_ranges = 0;
+    ring_.bytes = ring_bytes(s, &worst_ranges);
+    if (ring_.bytes < 0) return RAD_E_INVAL;
     ranges_.reserve((size_t)worst_ranges);
-    ring_.bytes = kRingBuilds * (s.host_bytes + worst_ranges * (int64_t)sizeof(RadCopyRange) + k_carve_align);
     ring_.host = static_cast<char*>(rad_dev_alloc(ring_.bytes, RAD_MEM_HOST_PINNED));
     if (!ring_.host) {
         RAD_ERR("step batch staging: could not reserve %s of pinned host staging",
@@ -400,7 +410,8 @@ int BatchBuilder::init(Program& prog, const Config& cfg, const ChunkGeometry& ge
  * the builder. An uncharged reservation would eat --gpu-headroom-mib, where running out faults
  * inside the HIP runtime; the block tables grow with --max-num-seqs and the media staging with
  * --max-num-batched-tokens. Uses the same layout() and carve as init(). */
-int64_t BatchBuilder::device_bytes(Program& prog, const Config& cfg, const KVGeom& kvg) {
+int64_t BatchBuilder::device_bytes(Program& prog, const Config& cfg, const KVGeom& kvg,
+                                   int64_t* shared_host_bytes) {
     BatchBuilder b;
     b.prog_ = &prog;
     b.cfg_ = cfg;
@@ -409,7 +420,16 @@ int64_t BatchBuilder::device_bytes(Program& prog, const Config& cfg, const KVGeo
     b.size_set(b.set_, prog.kv_groups);
     const MediaBytes m = b.mm_on_ ? b.media_bytes() : MediaBytes{};
     if (m.mm < 0) return -1;
-    return b.set_.dev_bytes + m.mm + m.pix + m.crd + m.cu;
+    const int64_t ring = b.ring_bytes(b.set_);
+    if (ring < 0) return -1;
+    int64_t media = 0;
+    for (int64_t bytes : {m.mm, m.pix, m.crd, m.cu}) {
+        if (bytes < 0 || bytes > INT64_MAX - media) return -1;
+        media += bytes;
+    }
+    if (std::max(ring, b.set_.dev_bytes) > INT64_MAX - media) return -1;
+    if (shared_host_bytes) *shared_host_bytes = ring + media;
+    return b.set_.dev_bytes + media;
 }
 
 int BatchBuilder::layout(Program& prog, const Config& cfg) {

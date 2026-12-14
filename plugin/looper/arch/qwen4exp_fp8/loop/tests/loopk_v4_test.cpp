@@ -8,7 +8,7 @@
 #include "rad_device.h"
 #include "rad_plugin.h"
 
-#include <dlfcn.h>
+#include "plugin/plugin_dlopen.h"
 
 #include <cmath>
 #include <cstdio>
@@ -61,7 +61,7 @@ struct Plugin {
     int (*count)() = nullptr;
     const RadKernelInfo* (*at)(int) = nullptr;
     bool open(const char* path) {
-        h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        h = rad::plugin_dlopen(path, RTLD_NOW | RTLD_LOCAL);
         if (!h) { fprintf(stderr, "dlopen %s: %s\n", path, dlerror()); return false; }
         count = (int (*)())dlsym(h, "rad_kernel_count");
         at = (const RadKernelInfo* (*)(int))dlsym(h, "rad_kernel_at");
@@ -228,7 +228,11 @@ void test_cascade_hop2(const RadKernelInfo* expand) {
 }  /* namespace */
 
 int main() {
+#ifdef _WIN32
+    setvbuf(stdout, nullptr, _IONBF, 0);
+#else
     setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
     RadDeviceProps dp{};
     if (rad_dev_count() < 1 || rad_dev_props(0, &dp) != RAD_OK || dp.is_host_backend) {
         printf("SKIP: no card\n");

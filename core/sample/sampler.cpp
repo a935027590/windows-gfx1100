@@ -697,7 +697,7 @@ int Sampler::begin_request(uint64_t req_id, const SamplingParams& sp, std::strin
     }
 
     st.think.start(sp.reasoning);
-    st.gate = st.grammar && sp.grammar_lazy && sp.grammar_after_reasoning && sp.reasoning.known();
+    st.gate = st.grammar && sp.grammar_lazy && sp.grammar_after_reasoning && sp.reasoning.countable();
     st.span = sp.reasoning;
     st.gthink.start(sp.reasoning);
     seqs_[req_id] = std::move(st);
@@ -876,7 +876,7 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
         /* The reasoning budget is walked over the window like the grammar: position k is
          * judged by the committed reply plus drafts 0..k-1. */
         const bool bounded = st && (sp.thinking_min_tokens > 0 || sp.thinking_budget >= 0) &&
-                             sp.reasoning.known();
+                             sp.reasoning.countable();
         ReasoningCount think;
         if (bounded) {
             if (st->think_seen > (size_t)n_out) {
@@ -1224,11 +1224,21 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
 
             const bool defer_still_thinking = !(st && st->grammar_deferred) || defer_think_row;
             if (bounded && think.inside()) {
-                if (think.body < sp.thinking_min_tokens)
-                    suppress_token(p, row, sp.reasoning.close);
-                else if (sp.thinking_budget >= 0 && think.body >= sp.thinking_budget &&
-                         defer_still_thinking)
-                    force_close(p, row, sp.reasoning.close);
+                const auto& span = sp.reasoning;
+                const int pos = think.close_matched;
+                const bool last = pos + 1 == span.effective_close_len();
+                if (think.body < sp.thinking_min_tokens) {
+                    if (last) {
+                        suppress_token(p, row, span.effective_close_tok(pos));
+                        suppress_ids(p, row, span.close_last_alt, span.close_last_alt_n);
+                        if (pos == 0) suppress_ids(p, row, span.close_first_alt, span.close_first_alt_n);
+                    }
+                } else if (sp.thinking_budget >= 0 && think.body >= sp.thinking_budget &&
+                           defer_still_thinking) {
+                    const int32_t next = last && pos > 0 && span.close_last_alt_n
+                                             ? span.close_last_alt[0] : span.effective_close_tok(pos);
+                    force_close(p, row, next);
+                }
             }
 
             if (want_lp) {

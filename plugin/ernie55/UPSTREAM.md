@@ -1,5 +1,8 @@
 # plugin/ernie55: RadianceErnie55
 
+The source pin below describes upstream, not DLL compatibility. Rebuild Windows plugins with
+the matching [Brilliance SDK ABI 1](../../win/PLUGINS.md) on Radiance ABI 50.
+
 Brilliance's port of Code000-211's ERNIE-5.5-Flash work, kept as the fork keeps it so the next release of
 the fork can be taken as a near drop-in (`win/PLUGINS.md`, section 5, "Rules for a new port").
 
@@ -24,15 +27,18 @@ the fork can be taken as a near drop-in (`win/PLUGINS.md`, section 5, "Rules for
 plugin/ernie55/
   UPSTREAM.md              this file
   merge_upstream.py        takes a newer fork commit (below)
+  overlay.tsv              reviewed build inputs and reasons for each replacement
   libr4d_ernie55/          the fork's libr4d_ernie55/: the kernel library ERNIE-5.5's profiles name
   libr4d/                  the fork's libr4d/ files that differ from Brilliance's libr4d (overrides)
 ```
 
 The fork builds `libr4d_ernie55` from its own `libr4d/` folder, which carries its ERNIE kernels. Brilliance's
 `libr4d/` stays as it was before the port, byte for byte, and the ten `libr4d` files the fork changed for
-ERNIE sit in `plugin/ernie55/libr4d/`. At configure time the plugin's CMake copies Brilliance's `libr4d/`
-into its build folder and lays `plugin/ernie55/libr4d/` over it, so every unit, header and quoted include
-resolves exactly as in the fork's single folder.
+ERNIE sit in `plugin/ernie55/libr4d/`. At configure time [overlay.tsv](overlay.tsv) selects the shared
+files, nine replacements and the private `r4d_hca_mf.hip` to stage alongside the adapted fork rows in
+the build tree. Quoted includes resolve as in the fork's single folder. The helper checks the stock
+peers, transitive headers, build wiring and stock rows against the reviewed blob IDs without staging
+those dependencies. ERNIE has no row generator.
 
 The plugin builds into `<build>/radiance_home_ernie55` and installs to `share/radiance-ernie55`, a plugin
 home of its own. `win/serve.ps1` puts that home first on the search path only for a profile whose
@@ -81,8 +87,7 @@ of the fork's change into Brilliance's file:
   strides become `long long`, and literals such as `16l` become `16LL` (`win/tools/llp64_sweep.py`;
   `win/PLUGINS.md` section 7).
 - **`libr4d_ernie55/CMakeLists.txt`:**
-  - The overlay of `plugin/ernie55/libr4d` on Brilliance's `libr4d` (above), from `../../../libr4d`
-    instead of `../libr4d`.
+  - `brl_stage_overlay` stages the declared inputs from the two trees above, not the fork's `../libr4d`.
   - The ten all-reduce and gather units (`r4d_ar_*`) are not built. ERNIE's collectives come from
     `libr4d`, listed after this library in the profiles. Core finds the collectives' gates, mailboxes and
     stall hooks by the DLL's name (`GetModuleHandleA("libr4d.dll")` in `core/engine_ppc.cpp`,
@@ -167,8 +172,11 @@ The script three-way merges each mapped file the fork changed since the base. It
 
 Afterwards:
 1. Run `win/tools/llp64_sweep.py` over the merged files, then check them with `cxx-check.ps1`.
-2. Build, run the ERNIE tests and the lint sweep, and run the ERNIE proofs on the cards.
-3. Update this file's base and map (section "Upstream" and the file map).
+2. Review [overlay.tsv](overlay.tsv) against the units, all SIMD levels and their includes. Compare
+   changed stock peers and `libr4d/r4d_rows.cpp` with the fork, keeping shared fixes out until reviewed.
+   Update the [reviewed pairs](../../win/upstream/upstream-pairs.tsv) and this file's base and map.
+3. Build, check Ninja's dependencies against the map, run the ERNIE tests and the lint sweep, and run
+   the ERNIE proofs on the cards.
 
 ## Licence
 

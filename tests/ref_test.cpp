@@ -35,7 +35,7 @@
 #include <vector>
 #include <cstddef>
 #include <cstdlib>
-#include <dlfcn.h>
+#include "../core/plugin/plugin_dlopen.h"
 
 using namespace ref;
 
@@ -82,7 +82,7 @@ Api load_api() {
     paths.push_back("build/radiance_home/kernels/libref.so");
     paths.push_back("./libref.so");
     for (auto& p : paths) {
-        void* h = dlopen(p.c_str(), RTLD_NOW | RTLD_LOCAL);
+        void* h = rad::plugin_dlopen(p.c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!h) continue;
         a.handle       = h;
         a.kernel_count = (int (*)(void))dlsym(h, "rad_kernel_count");

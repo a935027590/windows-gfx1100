@@ -1,6 +1,6 @@
-# What Brilliance 2026.12.13 does on Windows
+# What Brilliance 2026.12.14 does on Windows
 
-The support record for Brilliance 2026.12.13, the Windows build of Radiance 2.9.0. This guide records
+The support record for Brilliance 2026.12.14, the Windows build of Radiance 2.9.0. This guide records
 which models run on how many cards, the recommended profiles, Windows feature coverage, known
 issues and changes for Brilliance 0.2.2 users. `PREVIEW.md` is the quick start.
 
@@ -21,8 +21,8 @@ In the Windows ZIP, start with `README.txt` or double-click `Brilliance Desktop.
 
 | Area | Windows support |
 |---|---|
-| Fleet and probes | Fleet 2.9 includes virtual-pool spill, load phases and host-read metrics. POST `/ping` still accepts JSON, form and query selection. An unauthenticated probe receives redacted status. Ctrl-Break keeps the configured `scheduler.drain-timeout` before the server closes. |
-| Plugin ABI | ABI 50. Rebuild out-of-tree plugins using the installed Brilliance SDK. Brilliance's layout check also covers its PPC and Hy4 extensions. |
+| Fleet and probes | Fleet 2.9 includes virtual-pool spill, load phases and host-read metrics. A load whose caller disconnects or times out is dropped or stopped at a safe point unless another request, pin or hold still needs the model; an explicit unload cancels a load in progress; a prefetch (`load?wait=0`) does not displace busy models; earlier waits get host memory first; and a load that can never fit the host budget is refused before anything is unloaded ([MULTIMODEL.md](https://github.com/adamczhang/Brilliance/blob/main/docs/MULTIMODEL.md)). POST `/ping` still accepts JSON, form and query selection. An unauthenticated probe receives redacted status. Ctrl-Break keeps the configured `scheduler.drain-timeout` before the server closes. |
+| Plugin ABI | Brilliance Windows SDK ABI 1 on Radiance ABI 50. Rebuild out-of-tree plugins, including earlier ABI 50 DLLs. [Plugins](#plugins) |
 | Encoders and classifiers | The ModernBERT plugin supplies embeddings and classification. Use a container declaring the appropriate task. There is no recommended downloadable Windows profile for it. |
 | Media | Native Windows uses the AMD or Media Foundation H.264 encoder. The 2.9 image and video restoration code, including AAC passthrough, is built with FFmpeg. Specific restoration models have no Windows profile qualification yet. |
 | Speech synthesis | The Windows server still refuses speech synthesis requests. Ming-3.0-TTS and the 2.9 voice-clone API have no supported Windows profile. ONNX weight reading for conversion uses the native Windows file mapping layer. |
@@ -37,6 +37,8 @@ The plugins a profile needs ship in the package and load with no extra steps: un
 |---|---|---|
 | radiance-ktq: `ktqi` kernels, `qwen4_ktq` and `bailing_ktq` | Hy4-flash EXL3 (`hy4-2card-m300`, `hy4-4card-m410`), Ling 3.0 Flash Sante EXL3, Qwen4-35B KTQ (experimental) | `share\radiance`, the package's own plugin home |
 | `libr4d_ernie55` (RadianceErnie55) | every `ernie55-*` profile | `share\radiance-ernie55`, put first by `serve.ps1` for those profiles only |
+| `libr4d_qwen4` (RadianceQwen4) | No packaged profile selects it. Its greedy output can differ from the standard kernels. | `share\radiance-qwen4`, put first by `serve.ps1` only when a custom profile names `libr4d_qwen4` in `kernels:` |
+| `opencast` (RadianceOpenCast) | Custom GPU profiles only. Requires a matching `.ocast` bundle and its GGUF/JSON shim; none ships. See `docs/REFERENCE.md` in the package, "RadianceOpenCast". | `share\radiance-opencast`, added by `serve.ps1` when `kernels:` names `opencast` |
 | The Looper (`qwen4exp_fp8` with the loop, `loopk`) | `flashnext-*-looper`, `qwen4-35b-1card-df2-hc-cascade` | `share\radiance-looper`, put first by `serve.ps1` for those profiles only |
 | `glm`, `spechub` | GLM-5.3-Flash; the profiles whose `kernels:` list names `spechub` | `share\radiance` |
 | PP2xTP2 | `experimental\*-pp2tp2` | not a plugin: started with `tools\serve-pipe.ps1`, not from the Desktop app |
@@ -44,15 +46,20 @@ The plugins a profile needs ship in the package and load with no extra steps: un
 - **The Looper's adapter is a download of its own.** Its profile says where it comes from (a `# brilliance-fetch-adapter:` line). It is found in your model folder by its Hugging Face repository, or downloaded with the model (`serve.ps1 <profile> -Fetch`, or the Desktop app's download review, which offers the adapter alone when the model is already here).
 - **If a plugin is missing,** the start stops and names it, and the Desktop app says which plugin is missing. Extract the whole ZIP again into a new folder: security software can remove a plugin file.
 - **Plugins are chosen when the server starts,** one set per server process. That is why the ERNIE-5.5 and Looper profiles run as their own server and are left out of the Sandbox.
-- **A plugin must match this Brilliance:** a Windows `.dll` built for plugin ABI 50 and for your card (gfx1201 or gfx1200). Linux `.so` files don't load, and a plugin built for another ABI is refused by name.
+- **A plugin must match this Brilliance.** Use the bundled Windows DLLs for your card (gfx1201 or gfx1200), not Linux `.so` files. Before reading metadata, Brilliance checks Radiance ABI 50, the Brilliance SDK ABI 1 descriptor and the layout fingerprint. A refusal identifies the DLL. Rebuild it against the matching Windows SDK or remove it from the search path.
 - **`RADIANCE_HOME`** replaces the package's own plugin home. If you set it for another Radiance, clear it: `serve.ps1` warns when it points outside the package, and the Desktop app ignores it.
 - **What loaded:** with `server.log: debug` in the profile, the log has one line per plugin (name, version, path, kernels). At the normal level it says which plugins were shadowed, which declined this machine and which the `kernels:` list left out.
+
+The KTQ kernels and architectures include upstream changes since `ktq-2.9.0-r0.6.10`; existing profiles
+need no edits. The experimental PP2×TP2 pipeline uses the Radiance 2.9.0 version of the fork, including
+the first-stage calibration fix. In Local Models, select a pipeline profile and use **Copy command**.
 
 ## At a glance
 
 The portable desktop app requires Windows 11 x64 with its built-in WebView2 runtime.
 Extract the complete ZIP to a writable folder and open `Brilliance Desktop.exe` for local model
-management, monitoring, the Sandbox and BetterBench. [Desktop setup and recovery](DASHBOARD.md)
+management, monitoring, the Sandbox and BetterBench. New chats start in **Chat**; switch to **Agent**
+while idle for tools. [Desktop setup and recovery](DASHBOARD.md)
 
 For the production API, run `"Brilliance Server.cmd" <profile>` in Command Prompt or
 `& ".\Brilliance Server.cmd" <profile>` in PowerShell. Use `serve.ps1` for PowerShell scripts,
@@ -159,7 +166,7 @@ plans a profile both ways without loading a weight. `MEMORY.md` has the full siz
 The recommended quant balances fidelity and measured throughput.
 The speed card was measured on 2026-12-11 with Brilliance 0.4.5 on Radiance
 2.9.0; the ERNIE-5.5 row on 2026-12-12 with the 0.4.6 code, its kernels in the `libr4d_ernie55` plugin; the Hy4-flash row
-and Ling 3.0 Flash Sante's two-card figures on 2026-12-13 with Brilliance 2026.12.13 (1e02db9a6) and radiance-ktq 2.9.0. It records one request and the best total for
+and Ling 3.0 Flash Sante's two-card figures on 2026-12-13 with Brilliance 2026.12.13 and radiance-ktq 2.9.0. It records one request and the best total for
 several at once, with 256 greedy tokens on story prompts. The test machine's R9700s run
 at −20% board power, −50 mV and 2518 MHz VRAM. Four-card tests reserved extra VRAM on the fourth
 card. † marks a total measured on a copy of the profile with more request slots than it ships
@@ -584,7 +591,7 @@ Its limits:
 
 `rkcth/Qwen4-35B-A3B-Radiance-IQ4R-v4`, `qwen4-35b-a3b-iq4r-v4.rad`, 40.50 GiB.
 
-**Preview** on 2 cards: 200K x 12, int8 KV, MTP 3 with prompt copies (`draft-hybrid: on`), 32 checkpoint slots (since 2026-12-05; the container's README has none); about 21.7 GiB a card at eight requests. Since 0.4.2, checked 2026-12-07 against 0.4.1's profile on the 0.4.1 package: greedy text identical on all 8 golden prompts; log-probabilities can differ slightly from 0.4.1 (up to 0.062 on one prompt), which the prompt copies cause (a verify with another row count rounds differently; twelve requests alone are bit-identical, 8 of 8). Twelve requests at once (eight before) is **pending**: kept only if the release's speed pass measures at least 10% more in all at twelve than at eight. The 0.4.1 speed card measured 866.8 tok/s at eight and 1,283.4 at sixteen with no refusal; the KV cache holds 12.0 full-length (200K) sessions at twelve. Profile: `qwen4-35b-iq4r-2card`
+**Preview** on 2 cards: 200K x 12, int8 KV, MTP 3 with prompt copies (`draft-hybrid: on`), 32 checkpoint slots (the container's README has none); about 21.7 GiB a card at eight requests. Compared with the 0.4.1 profile, greedy text matched, but prompt copies can change log-probabilities slightly because verification rounds differently with a different row count. The KV cache held twelve full-length (200K) sessions on the test machine. Profile: `qwen4-35b-iq4r-2card`
 
 Not run on 4 cards.
 
@@ -719,7 +726,16 @@ Not run on 1 card.
 
 `gostar77/ernie-5.5-flash-iq8r-dspark-radiance` revision c5ed006b, `ernie55-iq3rs-iq8r-h8-dspark-experimental.rad`, 120.12 GiB; IQ3R-S routed experts marked experimental by its author, the IQ8R trunk, the bundled DSpark drafter; Apache-2.0.
 
-**Preview** on four cards (TP4, the MXFP4 profile's layout): text and tools; 16K x 1, bf16 KV, the exact wire. Nearly every routed expert stays on the cards (about 24.6 GiB a card), the rest in the pinned pool; nothing in RAM or read from the drive. Measured on the test machine with extra VRAM reserved: decode 76.6 tok/s with DSpark (3.25 tokens a step at 42.5 ms, 32% of drafts accepted), 63.3 drafting off; prefill 1,276-1,294 at 2K and 1,245-1,258 at 8K; bus 32 at 29.67-29.70 GiB; greedy text and log-probabilities identical with DSpark on and off (shard-trunk and shard-attn pinned on). Against the MXFP4 container on 20 greedy prompts (chat, code, GSM8K-style, a tool call, French, Chinese): text identical on 4, the rest diverging at tokens 0-111; every checkable answer correct on both and the tool call identical. Scored against the MXFP4 container with `--kld-ref` (the 20 prompts' MXFP4 answers as the corpus, 2,512 positions, the whole vocabulary): KL mean 0.074, median 0.000, p99 1.96, p99.9 5.50; top-1 agreement 96.5% (GSM8K-style 96.3-99.3%, code 92.6-96.9%); perplexity 1.854 against 1.681 (x1.103). Not soaked. One process a card (`ernie55-4card-iq3rs-ppc-dspark`, recommended, with the window chosen by acceptance) was checked using the source variant with 1,120 MiB of extra VRAM reserved per rank. It decoded at 81.0 tok/s (about 3.0 tokens a step at 37.3 ms, 46% accepted), 62.9 drafting off, prefill about 1,250 at 2K and 1,220 at 8K; greedy text and log-probabilities identical to one process with and without DSpark; it pins about 33.5 GiB and Available stayed above about 72 GiB. Start time against decode: since 0.4.6 (the RadianceErnie55 port) one process a card splits every routed expert by width across the four ranks, and each rank reads about 62.7 GiB of the container (a quarter of each expert's columns, but every expert's whole `down` matrix, since a column slice cannot be read on its own), so the server is ready in about 76-80 s; 0.4.5 gave each rank whole experts and was ready in about 24-28 s. Setting `expert-split: 128,128,128,128` in the profile brings back whole experts: ready in about 26 s, 32.8 GiB read a rank, bus 32 at 29.98 GiB, every checkable answer correct, but decode about 9% slower. On the test machine (2026-12-13, the 0.4.6 build, the speed card, the -b32 layout, two loads each, alternating): one request 75.1 tok/s split by width against 68.3 with whole experts, and the best total at four streams† 148.1 against 136.1. The shipped profiles keep the width split. Profiles: `ernie55-4card-iq3rs-ppc-dspark`, `ernie55-4card-iq3rs-dspark`
+**Preview** on four cards (TP4). Profiles: `ernie55-4card-iq3rs-ppc-dspark`, `ernie55-4card-iq3rs-dspark`.
+Text and tools, one request at a time, bf16 KV and the exact wire.
+The recommended `ernie55-4card-iq3rs-ppc-dspark` runs one process per card and now serves 32K
+instead of 16K. The extra KV cache takes about 125 MiB per card from the experts' share. It pins
+about 33.5 GiB of host RAM. `ernie55-4card-iq3rs-dspark` runs in one process and keeps a 16K context.
+
+The recommended profile splits each routed expert by width across four ranks. Each rank reads about
+62.7 GiB at startup because it needs the whole `down` matrix. For a shorter start at the cost of
+slower decoding, set `expert-split: 128,128,128,128` in a copy of the profile to assign whole experts
+instead. IQ3R-S is lossier than the MXFP4 container. See [At a glance](#at-a-glance) for the trade-off.
 
 ### ERNIE-5.5-Flash-Preview, eniga's IQR-V4
 
@@ -761,7 +777,12 @@ The same container, [process-per-card](#one-process-a-card-process-per-card).
 
 The same container, [process-per-card](#one-process-a-card-process-per-card).
 
-**Preview** on four cards: a supervisor and one process a card, each seeing only its own card. Text and tools; 16K x 1, bf16 KV, the exact wire, no host prefix tier. Since 0.4.2 the bundled DSpark drafter is on (seven drafts on an adaptive window, `shard-trunk: on` and `shard-attn: on`; off, both shards are refused at plan with the drafter): measured on 2026-12-06 (ppcdraft-041's build 5ac7b448, merged into 0.4.1; buses 3, 6, 9 and 32, extra VRAM reserved per rank, a solo window), 48.9 tok/s against 41.4 with the drafter off, greedy text and log-probabilities identical to one process (the golden prompts, 10 of 10), bus 32 at 29.98 GiB, Available at least 28.96 GiB. The figures below are 0.3.4's, drafting off. `ernie55-4card-ppc` pins every off-card expert (16 GiB a rank, about 65.5 GiB in all), nothing in RAM or on the drive: on 0.3.4, decode about 26.8 tok/s against 18.65 for one process, prefill about 1,050 tok/s at 2K and 1,027 at 8K against about 753 and 761 for one process with its own stager (464 and 469 without): a decode step reads the pinned experts it routes to in place, and a prompt step of more than 1,024 tokens copies each layer's pinned experts to the card ahead of the layer (`prefill-stage: on`; bit-identical to reading them in place). Greedy text and log-probabilities are bit-identical to one process. With `ernie55-4card-ppc`: a 10-minute mixed soak with every request answered, Ctrl-Break stops mid-prefill (about 8 s), mid-decode (about 33 s, the drain) and idle (about 3 s), and a fault in one rank ending the job and naming the rank. Available host memory fell to about 36 GiB at its lowest. Indications from one client's timings on a fresh boot, not benchmarks; one request at a time. Profile: `ernie55-4card-ppc`
+**Preview** on four cards. Profile: `ernie55-4card-ppc`. It runs a supervisor and one process per
+card, each seeing only its own card. Text and tools, 16K x 1, bf16 KV, the exact wire, no host prefix tier.
+The bundled DSpark drafter is on, with seven drafts on an adaptive window. Keep `shard-trunk: on`
+and `shard-attn: on` with the drafter. The job pins about 65.5 GiB in all. A decode step reads the
+pinned experts in place. For a prompt step over 1,024 tokens, `prefill-stage: on` copies each layer's
+pinned experts to the card ahead of that layer.
 
 ### GLM-5.3-Flash IQR-V4
 
@@ -771,7 +792,7 @@ On the test machine's R9700s at −20% board power, −50 mV and 2518 MHz VRAM, 
 
 `animusnull/glm-5.3-flash-iqr-v4`, `glm53-flash-iqr-v4.rad`, 158.94 GiB; IQR-V4 routed experts, an IQ8R trunk, the vision tower, no MTP layer; MIT.
 
-**Preview** on four cards (TP4), 64K x 1, int8 latent cache (`kv-cache-dtype: i8`, which needs `kernels: glm,libr4d,libavx,libref` in that order), drafting off, the exact wire. Two profiles; both keep the decode-hot experts on the cards (`glm53-expert-profile.json` beside them; placement only, bit-identical to index order). **`glm53-flash-4card-ppc`** ([one process a card](#one-process-a-card-process-per-card), text and tools): every rank holds every expert at a quarter of the width, about 25 GiB of them on each card and 10.7 GiB a rank in a 48 GiB pinned pool, nothing in RAM or on the drive; the prefill stager is on (`prefill-stage: on`) and the vision tower is not loaded (`mm-max-patches: 0`). The job pins about 49 GiB; available host memory fell from about 106 GiB to about 48 GiB while it served. About 18.1 tok/s decode and 910-920 tok/s prefill at 2K-8K. **`glm53-flash-4card`** (one process, also pictures): each rank holds 72 whole experts of each layer, about 23.2 GiB on the card, 3.95 GiB in an 18 GiB pinned pool and 8.37 GiB of ordinary RAM (`expert-ram-mib`); the container card's 64 GiB pool is refused there (known issue 3). The vision tower stays on the cards, and the start warns about it once. Available host memory fell from about 107 GiB to about 50 GiB while it served. About 10.5 tok/s decode and 525 tok/s prefill. Since 0.4.2 it runs the prefill stager too (`prefill-stage: on`, as `ernie55-4card`): checked 2026-12-07 with extra VRAM reserved on the test machine against 0.4.1's profile on the 0.4.1 package, greedy text identical on the golden prompts (8 of 8, one of them 1,531 tokens long, past the stager's 1,024-token threshold), bus 32 at 29.96 GiB, drive 0 B, Available at least 45 GiB; the ring takes about 0.66 GiB of experts a card, which move to the pinned pool and the RAM store. Its speeds with the stager are not measured yet (the release's speed pass). Greedy text differs between the two (each repeats exactly): glm5next gives each rank whole experts when the file tier is on (`weights-disk-tier`, as in `glm53-flash-4card`) and splits every expert by width otherwise, as the container card's settings do; the two splits round their int8 activations and sums differently. One process a card with `glm53-flash-4card`'s memory layout is bit-identical to `glm53-flash-4card`. Checked on both: chat, raw completions, a tool call, streaming (the same text as the whole answer), greedy repeats, a prompt over 2,048 tokens twice (the second a prefix hit); a picture on `glm53-flash-4card`, and refused with 400 on `glm53-flash-4card-ppc`. The chat template always thinks: `reasoning_effort` low or high sets how long (the default is max), and `enable_thinking: false` does not turn it off; low is the nearest to off. Indications from the server's timings (8 greedy chat prompts, raw prompts of 2K and 8K tokens). 262,144 tokens of context also load in one process (set `max-model-len: 262144`; about 107 fewer experts a card). `glm53-flash-4card-ppc-decode` is `glm53-flash-4card-ppc` with the prefill stager off and its ring given to experts: about 5% faster single-stream decode, about 20% slower prefill, identical greedy text. Profiles: `glm53-flash-4card-ppc-decode`, `glm53-flash-4card-ppc`, `glm53-flash-4card`
+**Preview** on four cards (TP4), 64K x 1, int8 latent cache (`kv-cache-dtype: i8`, which needs `kernels: glm,libr4d,libavx,libref` in that order), drafting off, the exact wire. Two profiles; both keep the decode-hot experts on the cards (`glm53-expert-profile.json` beside them; placement only, bit-identical to index order). **`glm53-flash-4card-ppc`** ([one process a card](#one-process-a-card-process-per-card), text and tools): every rank holds every expert at a quarter of the width, about 25 GiB of them on each card and 10.7 GiB a rank in a 48 GiB pinned pool, nothing in RAM or on the drive; the prefill stager is on (`prefill-stage: on`) and the vision tower is not loaded (`mm-max-patches: 0`). The job pins about 49 GiB; available host memory fell from about 106 GiB to about 48 GiB while it served. About 18.1 tok/s decode and 910-920 tok/s prefill at 2K-8K. **`glm53-flash-4card`** (one process, also pictures): each rank holds 72 whole experts of each layer, about 23.2 GiB on the card, 3.95 GiB in an 18 GiB pinned pool and 8.37 GiB of ordinary RAM (`expert-ram-mib`); the container card's 64 GiB pool is refused there (known issue 3). The vision tower stays on the cards, and the start warns about it once. Available host memory fell from about 107 GiB to about 50 GiB while it served. About 10.5 tok/s decode and 525 tok/s prefill. The prefill stager (`prefill-stage: on`) takes about 0.66 GiB per card from the experts, which move to the pinned pool and RAM store. The one-process figures are from before the stager was enabled. Greedy text differs between the two (each repeats exactly): glm5next gives each rank whole experts when the file tier is on (`weights-disk-tier`, as in `glm53-flash-4card`) and splits every expert by width otherwise, as the container card's settings do; the two splits round their int8 activations and sums differently. One process a card with `glm53-flash-4card`'s memory layout is bit-identical to `glm53-flash-4card`. Checked on both: chat, raw completions, a tool call, streaming (the same text as the whole answer), greedy repeats, a prompt over 2,048 tokens twice (the second a prefix hit); a picture on `glm53-flash-4card`, and refused with 400 on `glm53-flash-4card-ppc`. The chat template always thinks: `reasoning_effort` low or high sets how long (the default is max), and `enable_thinking: false` does not turn it off; low is the nearest to off. Indications from the server's timings (8 greedy chat prompts, raw prompts of 2K and 8K tokens). 262,144 tokens of context also load in one process (set `max-model-len: 262144`; about 107 fewer experts a card). `glm53-flash-4card-ppc-decode` is `glm53-flash-4card-ppc` with the prefill stager off and its ring given to experts: about 5% faster single-stream decode, about 20% slower prefill, identical greedy text. Profiles: `glm53-flash-4card-ppc-decode`, `glm53-flash-4card-ppc`, `glm53-flash-4card`
 
 ### GPT-OSS 120B IQ4R-V4
 
@@ -838,7 +859,16 @@ lists each old file with its replacement.
 
 ### 16 GB cards (RX 9070 series, RX 9060 XT 16 GB)
 
-The `-16g` profiles serve the same containers as their 32 GB profiles on one 16 GB card. Each holds the card to 14 GiB (`gpu-memory-mib: 14336`), counting what the driver and the desktop already hold on it, and serves two requests at a shorter context. The tiered ones (Qwen4-35B-A3B, Ornith 1.5 35B-A3B, Inkling 2 Mini) keep the routed experts that don't fit in a pinned host pool and read them over PCIe; the README's "16 GB cards" table gives each profile's card peak and pinned system RAM.
+The `-16g` profiles serve the same containers as their 32 GB profiles on one 16 GB card. Each holds the card to 14 GiB (`gpu-memory-mib: 14336`), counting what the driver and the desktop already hold on it, and requests two slots at a shorter context. The tiered ones (Qwen4-35B-A3B, Ornith 1.5 35B-A3B, Inkling 2 Mini) keep the routed experts that don't fit in a pinned host pool and read them over PCIe; the README's "16 GB cards" table gives each profile's card peak and pinned system RAM.
+
+Desktop prefers the matching `-16g` profile when the same model has several layouts. If other programs
+hold VRAM, the engine may reduce the loaded limits on a single discrete card with tiered experts. It
+first keeps the full context with fewer parallel requests, then tries one request at a shorter context
+down to 16,384 tokens (never increasing a shorter request). Eligible Qwen4 and Inkling containers can
+then read routed experts from the `.rad` through bounded buffers in the existing host pool. This can
+be much slower. An explicit `weights-disk-tier: false` prevents that fallback. If no layout fits,
+close GPU-heavy programs and retry. Check the ready message, log or `/v1/models` capabilities for
+the actual limits. This does not change your profile or apply to multi-card loads.
 
 **Preview** on one 16 GB card: checked on the test machine's R9700s held to 14 GiB by the profile itself, not on a 16 GB card, which the maintainers don't have; speed not measured. Profiles: `qwen4-35b-1card-16g`, `ornith-1.5-35b-1card-16g`, `inkling2-mini-iqr-v4-1card-16g`, `nemotron-bolt-e4b-i8g-1card-16g`, `ornith-1.5-9b-1card-16g`
 
@@ -888,7 +918,8 @@ precision (`model:` names the folder).
 | `hy4-flash-iqr-v4-np.rad` (u4) | `keptn/hy4-flash-iqr` | 2 and 4 cards: **Preview**. Profiles `hy4-4card-dfly-u4`. 1 card: not run | Chat Completions, Responses, Messages, streaming, tools |
 | `ernie55-iq8r-dspark.rad` (with `ernie55-chat-template.jinja`) | `gostar77/ernie-5.5-flash-iq8r-dspark-radiance` | 4 cards: **Preview**. Profile `ernie55-4card`; one process a card: `ernie55-4card-ppc` (faster decode and prefill). 3 cards: loads, but its start warns (no profile). 2 cards: no profile; one process is refused at plan ([Not supported and refused](#not-supported-and-refused)). 1 card: not run | Chat Completions, streaming, tools, `/v1/completions` |
 | `glm53-flash-iqr-v4.rad` | `animusnull/glm-5.3-flash-iqr-v4` | 4 cards: **Preview**. Profiles `glm53-flash-4card-ppc` (one process a card, faster) and `glm53-flash-4card` (one process, pictures). 2 cards: refused at plan on a 128 GB machine ([Not supported and refused](#not-supported-and-refused)). 1 card: not run | Chat Completions, streaming, tools, pictures, `/v1/completions` |
-| `gemma4-31b-a4.rad`, `gemma4-12b-i8g.rad`, `qwen3.6-35b-a3b-iq8r.rad`, `qwen-image-2.1-iq8r.rad` | the repositories in "Models and card counts" | See each model's row there | See each model's row there |
+| `gemma4-31b-a4.rad`, `gemma4-12b-i8g.rad` | Archived sources: Desktop hides Download and `-Fetch` refuses. Select a local copy or pass `-Model`. | 1 card: **Qualified**. Profiles `gemma4-31b-1card`, `gemma4-12b-1card` | Chat Completions, Responses, Messages, streaming, tools, pictures and video. Audio on 12B only |
+| `qwen3.6-35b-a3b-iq8r.rad`, `qwen-image-2.1-iq8r.rad` | the repositories in "Models and card counts" | See each model's row there | See each model's row there |
 | `qwen4-35b-a3b-iq4r-v4-df2.rad`, `qwen4-35b-a3b-iq4r-v4.rad` (davetha's and rkcth's), `qwen4-35b-a3b-iq8r.rad`, `qwen4-35b-a3b-iq8r-df2.rad` | `davetha/Qwen4-35B-A3B-Radiance-IQ4R-V4-DFlash2`, `davetha/Qwen4-35B-A3B-Radiance-IQ4R-V4`, `davetha/Qwen4-35B-A3B-Radiance-IQ8R`, `StillDeadcode/qwen4-35b-a3b-iq8r-rtn`, `rkcth/Qwen4-35B-A3B-Radiance-IQ4R-v4` | 1 card (davetha's IQ4R-V4 containers) and 2 cards (the IQ8R containers and rkcth's): **Preview**. Profiles `qwen4-35b-*` | Chat Completions, Messages, streaming, tools |
 | `ornith-1.5-9b-iq8r.rad`, `ornith-1.5-35b-a3b-w4a8.rad`, `ornith-1.5-122b-w4a8-dflash2.rad` | `keptn/ornith-1.5-9b-iq8r`, `keptn/ornith-1.5-35b-a3b-w4a8`, `keptn/ornith-1.5-122b-w4a8-dflash2` | **Preview**. 9B and 35B-A3B on one card, 122B on four | Chat Completions, streaming, tools, pictures |
 | `nemotron-3.5-bolt-e4b-i8g.rad`, `nemotron-3.5-bolt-e4b-a4.rad` | `keptn/nemotron-3.5-bolt-e4b-i8g`, `keptn/nemotron-3.5-bolt-e4b-a4` | **Preview** on one card | Chat Completions, streaming text, tools, pictures, video, audio |
@@ -984,6 +1015,18 @@ profile in the last column. Started by one of these names, `serve.ps1` stops and
 | `ernie55-4card-b32-dspark` | `ernie55-4card` (DSpark was slower on this container) |
 | `ministral3-3b-1card-vision` | `ministral3-3b-1card`, which reads pictures too |
 
+## Windows memory budget
+
+`serve.ps1 <profile> -Advise`, the launcher, Fleet, process-per-card jobs and live pin requests use
+the same Windows host-memory rules. A zero pin cap leaves no space; an unavailable reading isn't a
+positive fit. Planning keeps at least 6 GiB of RAM available, Fleet reserves 8 GiB for loads and
+parking, and live pins recheck available RAM. Freeing VRAM alone won't fix a host-memory refusal.
+
+Desktop checks a profile's pinned pool against the room left after staging for the cards each process
+sees. **Switch** checks the estimated RAM for the replacement before stopping the running model.
+If the machine report is missing or unusable, Desktop labels its estimates. A hint is not a reservation.
+See `docs/REFERENCE.md` in the package for the refusal reasons and `--machine-report --json`.
+
 ## Context, slots and the KV cache
 
 A model's `max-model-len` is the longest context one request may reach, and `max-num-seqs` is how
@@ -1035,12 +1078,40 @@ on Windows. A card that also drives a display loses VRAM while the server loads:
 alone a larger reserve with `memory.card-headroom-mib: {CARD: MiB}`, so the other card keeps its
 room for experts ([GUIDE-BRILLIANCE, "Messages and what they mean"](https://github.com/adamczhang/Brilliance/blob/main/docs/GUIDE-BRILLIANCE.md#messages-and-what-they-mean-guide-72)).
 
+## Messages and tool search
+
+On `/v1/messages`, a client can return `{"type":"tool_reference","tool_name":"lookup"}` in a
+`tool_result`. Brilliance renders a note naming the tool. Include its definition in `tools`; a
+reference by itself doesn't define a tool. A missing name is a 400 error.
+
+Set `defer_loading: true` on tools you don't need immediately. Leave at least one tool active or the
+request returns 400. A deferred tool joins the prompt and call grammar when a result in the submitted
+history references it or `tool_choice` forces it by name. Replay the reference on later turns.
+If the grammar exceeds the mask budget, the 400 response names `grammar-mask-limit` (64 MiB by
+default, up to 256 MiB). Deferring unused tools avoids compiling masks for them.
+
+## Tool calls and reasoning limits
+
+Chat Completions and Messages accept models whose chat template writes Hermes-style calls,
+`<tool_call>{"name":"read","arguments":{"path":"/a"}}</tool_call>`. The grammar picks one of the
+declared tools and requires a JSON object for its arguments; it does not check each argument against
+the tool's schema. In a streamed reply the call is reported once its closing tag arrives, so a
+partial or malformed call does not start a tool and falls back to text. Without tools the tags are
+ordinary text.
+
+Reasoning limits (`reasoning.min_tokens`, `reasoning.max_tokens`, `thinking_token_budget`,
+`reasoning-effort-budgets`) and the reasoning-token count in `usage` work when the model's reasoning
+tags are up to eight tokens each. The limits count the reasoning itself, not the tags. A request that
+sets a limit on a model whose tag is longer, or that has no reasoning block, gets HTTP 400. On cards,
+this was checked on Qwen3.8-27B, whose tags are single tokens; the Hermes format and longer tags
+were checked with host tests only.
+
 ## Upstream features
 
 | Feature | On Windows |
 |---|---|
 | Chat Completions, Responses, Messages; streaming; tools; reasoning | Qualified on Qwen3.8-27B. MiniCPM5-2B IQ8R is qualified on one card for the tested text and tool APIs, including streaming. Cancelling an active decode is unverified. [Qualification evidence](#qualification-evidence) |
-| Grammars and structured output (`response_format`); `/v1/completions` and the llama-server routes (`/completion`, `/infill`) | Yes, checked on Qwen3.8-27B IQ4R-L-V4, one card; not qualified. Grammars and structured output (`response_format` json_object and json_schema, llama-server's `json_schema`, GBNF on `/v1/completions` and `/completion`), tool calls under their parameter schemas, `/v1/completions`, `/completion`, `/completions` and `/infill`. A GBNF `grammar` on chat is refused on Qwen3.8 with a 400 (its chat template produces no grammar for it): use `response_format` or `/v1/completions`. There is no regex constraint (upstream has none). `/infill` needs a model with fill-in-the-middle tokens (Qwen3.8 and MiniCPM5 have them). Its `content` can end with the separator token's text (`<\|file_sep\|>`), which upstream does not treat as an end of generation as llama-server does: a client should cut the completion there. The host grammar tests pass (`gbnf_test`) |
+| Grammars and structured output (`response_format`); `/v1/completions` and the llama-server routes (`/completion`, `/infill`) | Yes, checked on Qwen3.8-27B IQ4R-L-V4, one card; not qualified. Grammars and structured output (`response_format` json_object and json_schema, llama-server's `json_schema`, GBNF on `/v1/completions` and `/completion`), tool calls under their parameter schemas, `/v1/completions`, `/completion`, `/completions` and `/infill`. A GBNF `grammar` on chat is refused on Qwen3.8 with a 400 (its chat template produces no grammar for it): use `response_format` or `/v1/completions`. There is no regex constraint (upstream has none). `/infill` needs a model with fill-in-the-middle tokens (Qwen3.8 and MiniCPM5 have them). Its `content` can end with the separator token's text (`<\|file_sep\|>`), which upstream does not treat as an end of generation as llama-server does: a client should cut the completion there. See [Messages and tool search](#messages-and-tool-search) for deferred tools and grammar limits. |
 | Pictures and video in requests (`image_url`, `video_url`) | Yes, through the bundled FFmpeg 8.1 (LGPL); checked on Qwen3.8-27B. H.264 input is decoded by FFmpeg's built-in decoder; H.264 decoding is patent-encumbered, and no H.264 patent licence is supplied (`share/doc/radiance/third_party/THIRD-PARTY.md`, "H.264"). JPEG XL pictures are refused with a 400 ("JPEG XL images are not supported by this build; send PNG, JPEG or WebP"), by their bytes or an `image/jxl` data URL: the bundled FFmpeg is built without libjxl |
 | Audio in requests, `/v1/audio/transcriptions`, realtime | Audio in an embeddings request: yes (FFmpeg decodes it; checked on EmbeddingGemma 2). Transcription and realtime: yes on Qwen3-ASR 1.7B, one card. `/v1/audio/transcriptions` takes wav, mp3, flac, ogg and m4a uploads, each word for word the WAV's transcript, and answers as json, text, verbose_json or a stream alike; `/v1/realtime` (OpenAI's protocol over a WebSocket) settles words while the audio streams and gives the transcript about 0.075 s after the commit, equal to the upload route's; 24 kHz audio is resampled. A model without the endpoint answers 501 with the reason (checked) |
 | Image generation (`/v1/images/generations`) | Yes on SDXL base 1.0 bf16, one card, in these tests: converted on the CPU with `rad-convert` from Stability's single-file checkpoint and CLIP's `tokenizer.json` (9.6 s, 6.39 GiB written). PNG, JPEG and WebP (FFmpeg) as `b64_json`; `response_format: url` is refused with a 400; the same seed repeated its picture byte for byte; `n` 1-8 gave seeds s, s + 1, ...; a size off the model's grid was rounded down (1000x700 gave 992x672); about 5.4 s for one 1024x1024 picture at 28 steps. `/v1/images/edits` answers 501 on SDXL, which makes pictures from text only. Qwen-Image 2.1 IQ8R is also **Qualified** on one card, for generation ("Models and card counts"); its edits work for most seeds (known issue 13) |
@@ -1076,7 +1147,7 @@ room for experts ([GUIDE-BRILLIANCE, "Messages and what they mean"](https://gith
 | Hang detection (`/health`'s `"stuck"`, `scheduler.stuck-exit`) | Partly, and differently from upstream. Upstream's guide describes Linux, where the backend watches the device's queues and `scheduler.stuck-exit` ends a stuck process so a supervisor restarts it. Windows' HIP shows no queue progress, so the Windows stall watch times the host instead: when a thread is blocked waiting on a card and nothing has completed for 5 s (no wait returned, and no stream's progress beacon moved: every 64th op a stream writes one into host memory, so a long healthy prefill is not a stall), the log names the stall; once that has lasted 60 s, `/health` answers 503 with `"status": "stuck"`. A stall that blocks no host wait is not seen. This `stuck` answer has not been seen on a real hang on Windows. **The process is never ended for a stall on Windows:** `scheduler.stuck-exit` is not acted on, so a hung server stays up and a service's recovery actions never restart it. Someone has to act: save its stacks (`tools/STACKS.md`), then stop it with Ctrl-Break (`tools\stop-server.ps1`); a drain that cannot finish keeps waiting rather than ending the process by force |
 | `--ngram-placement ram=DIR` (one table shared by engines) | Yes: the table share on the CPU engine, and the native HIP backend maps the shared file for the cards (device tests). Not yet run end to end: the one tested model with an n-gram table, Flash-Next, needs two cards |
 | `ngram-warm: true` (an n-gram table read into the file cache at load) | Brilliance's own. Since 0.3.1 it is off in `flashnext-2card` and `flashnext-4card`: the Windows gather now prefetches the rows it needs and reads ahead (`BRILLIANCE_NGRAM_PREFETCH`), and from a cold file cache decode, 8-stream throughput and prefill measured within about 1-2% with and without the warm on two and four cards, while the warm added about 9 s to each load. It stays available; no shipped profile turns it on. Under `ngram-placement: disk` the Windows gather reads the table through the container's mapping, so a row the file cache lacks is read from the drive mid-step; the warm reads the table once before serving (47.68 GiB for Flash-Next, into the Windows file cache, nothing pinned). It runs only when the available memory covers the table plus the larger of 6 GiB and the configured host headroom; otherwise the start goes on without it and the log says why. The cache is Windows' to reclaim: under memory pressure rows are read from the drive again. Measured on the test machine: the read took 18.9-21.0 s on two cards starting from a cold file cache, 6.0 s on two cards when much of the table was already cached, and 11.0 s in one four-card start; the load grows by that. On two cards from a cold file cache, prefill of fresh prompts (6K, 24K and 47K tokens, text the server had not seen) was 5.0-5.6x faster with the warm than without it; single-request outputs with the same seed were identical. Four cards' speed with and without it was not measured |
-| Plugin SDK, out-of-tree plugins | The source build installs ABI 50 headers. Rebuild plugins compiled against older SDKs, including Brilliance 0.4.3's ABI 49. Kernel plugins that declare the earlier `gemm_nt_bias` schema also need to be rebuilt with this SDK. Plugins that support `draft-hybrid-max` read the DFlash2 head depth from `brilliance.draft_head_spec`. |
+| Plugin SDK, out-of-tree plugins | The source build installs Brilliance SDK ABI 1 headers (Radiance ABI 50). Use `RAD_PLUGIN_ABI_LAYOUT_EXPORT` to export the layout and `brl_plugin_sdk_v1`. Rebuild older DLLs, including ABI 50 ones. A kernel's `scratch` hook is sized with the same resolved plugin options (defaults, server settings, model overrides) that its `init` sees; a negative size refuses the request. Plugins that support `draft-hybrid-max` read the DFlash2 head depth from `brilliance.draft_head_spec`. |
 | New in Radiance 2.4: the rotated 4- and 6-bit KV caches (`i4r`, `i6r`), `kv-host-tokens`, a live `max-in-flight`, fleet virtual model ids (`pool`) | Built, not run on Windows cards by the maintainers. Community evidence (2026-12-08, [issue #14](https://github.com/adamczhang/Brilliance/issues/14#issuecomment-7506316132), not our qualification): `i4r` on stock 0.4.0 (2f85cca), one R9700, `qwen4-35b-a3b-iq4r-v4-df2.rad`, five cold boots at 3x and 4x 262K with the `*_i4r` kernels; KV 6.22 GiB a card at 4x262,144 slots (5.70 KiB a token); no misses attributable to `i4r` in an i8 vs i4r A/B. `i6r` was not run. `kv-host-tokens`: see streaming KV below. ERNIE-5.5-Flash-Preview, also new in 2.4, is a preview on four cards (`ernie55-4card`, `ernie55-4card-ppc`, "Models and card counts") |
 | New in Radiance 2.6: GPT-OSS | GPT-OSS 120B IQ4R-V4 is a four-card **Preview**. See [At a glance](#at-a-glance). |
 | Desktop model switching | [Local Models](DASHBOARD.md#load-a-model) checks the profile, files, API key reference, port and estimated host RAM before stopping a managed server. This does not reserve memory or guarantee GPU placement. |

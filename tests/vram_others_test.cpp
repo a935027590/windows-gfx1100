@@ -9,6 +9,8 @@
 #include "rad_test.h"
 
 #include "mem/vram_budget.h"
+#include "mem/vram_fit.h"
+#include "mem/kv.h"
 #include "mem/vram_others.h"
 
 #include <string>
@@ -330,6 +332,152 @@ TEST(issue22_out_of_memory_names_the_other_processes_and_what_to_do) {
     CHECK(has(s, "graphics preference to another GPU"));
     CHECK(vram_others_nomem_hint({ 0 }, { "0000:03:00.0" }, { known({}) }).empty());
     CHECK(vram_others_nomem_hint({ 0 }, { "0000:03:00.0" }, { VramHolders{} }).empty());
+}
+
+struct DisplayCard {
+    Config cfg;
+    WeightFootprint weights;
+    VramFacts facts;
+    std::vector<KVGroupInfo> groups{KVGroupInfo{}};
+    std::string notice;
+    int64_t others;
+
+    DisplayCard(bool qwen, int64_t held) : others(held) {
+        cfg.placement = "expert_tiered";
+        cfg.gpu_memory_mib = 14336;
+        cfg.host_pool_mib = qwen ? 8960 : 6144;
+        cfg.max_seqs = 2;
+        cfg.max_ctx = qwen ? 65536 : 32768;
+        cfg.max_tok = 2048;
+        cfg.n_spec = 0;
+        weights.routed = true;
+        weights.experts = (qwen ? 15503 : 11725) * MiB;
+        weights.expert_spare = 68 * MiB;
+        weights.expert_unit_max = 2 * MiB;
+        weights.expert_layer_max = (qwen ? 388 : 245) * MiB;
+        weights.layer_unit_max = 4 * MiB;
+        facts.capacity = 16384 * MiB;
+        facts.free = facts.capacity - held - (qwen ? 1055 : 1065) * MiB;
+        facts.arena = (qwen ? 670 : 777) * MiB;
+        facts.staging = (qwen ? 57 : 49) * MiB;
+        facts.queue_scratch = 198 * MiB;
+        facts.statics = (qwen ? 2601 : 2212) * MiB;
+        facts.experts = weights.experts;
+        facts.expert_layer_max = qwen ? weights.expert_layer_max : 0;
+        facts.expert_floor = expert_vram_floor(weights, cfg.host_pool_mib * MiB);
+        facts.lends = true;
+        KVGroupInfo group;
+        group.decl.dtype = RAD_BF16;
+        group.layers = {0};
+        group.decl.kind = RAD_KV_LINEAR;
+        group.decl.n_head_kv = 1;
+        group.decl.state_dim[0] = 512;
+        group.decl.state_dim[1] = qwen ? 128000 : 6240;
+        groups.push_back(group);
+        group.decl.kind = RAD_KV_FULL;
+        group.block_size = qwen ? 4 : 16;
+        group.bytes_per_block = qwen ? 43840 : 266240;
+        groups.push_back(group);
+        group.decl.kind = RAD_KV_WINDOW;
+        group.block_size = 16;
+        group.decl.window = 2048;
+        group.bytes_per_block = qwen ? 41600 : 166400;
+        groups.push_back(group);
+        if (!qwen) {
+            group.decl.window = 1024;
+            group.bytes_per_block = 1331200;
+            groups.push_back(group);
+        }
+    }
+
+    bool cache(const Config& trial, VramFacts& candidate) const {
+        KVManager probe;
+        if (probe.plan_groups(groups, trial) < 0) return false;
+        candidate.kv_fixed = probe.fixed_bytes();
+        candidate.kv_ceiling = probe.ceiling(trial.max_ctx);
+        candidate.kv_one = probe.pool_mib_for_tokens(trial.max_ctx, (candidate.kv_ceiling + MiB - 1) / MiB) * MiB;
+        return candidate.kv_one > 0;
+    }
+
+    int fit(bool disk = true) {
+        if (!cache(cfg, facts)) return RAD_E_INVAL;
+        return fit_busy_card(cfg, facts, weights, others, disk,
+            [&](const Config& trial, VramFacts& candidate) { return cache(trial, candidate); }, &notice);
+    }
+};
+
+TEST(issue28_busy_display_card_preserves_the_profile_then_uses_bounded_disk) {
+    for (bool qwen : {false, true}) {
+        for (int held : {0, 1, 4, 5, 8}) {
+            DisplayCard card(qwen, held * 1024 * MiB);
+            const Config requested = card.cfg;
+            CHECK_OK(card.fit());
+            VramBudget budget;
+            CHECK_OK(vram_budget_trial(card.cfg, {card.facts}, &budget));
+            std::fprintf(stderr, "issue28 %s held=%d GiB: %lld x %lld, disk=%d, experts=%lld MiB, KV=%lld MiB\n",
+                         qwen ? "Qwen4" : "Inkling", held, (long long)card.cfg.max_seqs,
+                         (long long)card.cfg.max_ctx, (int)card.cfg.weights_disk_tier,
+                         (long long)(budget.experts / MiB), (long long)(budget.kv / MiB));
+            CHECK(budget.experts >= card.facts.expert_floor);
+            CHECK(budget.kv >= std::min(card.facts.kv_one, card.facts.kv_ceiling));
+            CHECK_EQ(card.cfg.host_pool_mib, requested.host_pool_mib);
+            CHECK_EQ(card.cfg.gpu_memory_mib, requested.gpu_memory_mib);
+            CHECK_EQ(card.cfg.max_seqs, held <= 1 ? 2 : 1);
+            CHECK_EQ(card.cfg.weights_disk_tier, held >= 4);
+            CHECK_EQ(card.notice.empty(), held <= 1);
+            CHECK_EQ(has(card.notice, "much slower"), held >= 4);
+            CHECK(card.cfg.max_ctx >= 16384 && card.cfg.max_ctx <= requested.max_ctx);
+            if (held < 8 || !qwen) CHECK_EQ(card.cfg.max_ctx, requested.max_ctx);
+        }
+    }
+}
+
+TEST(issue28_shrinks_slots_before_context_and_context_before_disk) {
+    DisplayCard slots(true, 2250 * MiB);
+    CHECK_OK(slots.fit());
+    CHECK_EQ(slots.cfg.max_seqs, 1);
+    CHECK_EQ(slots.cfg.max_ctx, 65536);
+    CHECK(!slots.cfg.weights_disk_tier);
+    DisplayCard shorter(true, 2600 * MiB);
+    CHECK_OK(shorter.fit());
+    CHECK_EQ(shorter.cfg.max_seqs, 1);
+    CHECK(shorter.cfg.max_ctx >= 16384 && shorter.cfg.max_ctx < 65536);
+    CHECK(!shorter.cfg.weights_disk_tier);
+    CHECK(has(shorter.notice, "instead of 2 x 65536"));
+    ++shorter.cfg.max_ctx;
+    CHECK(shorter.cache(shorter.cfg, shorter.facts));
+    VramBudget budget;
+    CHECK_OK(vram_budget_trial(shorter.cfg, {shorter.facts}, &budget));
+    CHECK(budget.experts < shorter.facts.expert_floor ||
+          budget.kv < std::min(shorter.facts.kv_one, shorter.facts.kv_ceiling));
+}
+
+TEST(issue28_refuses_without_a_safe_tier_and_leaves_requested_limits_intact) {
+    DisplayCard reported(true, 4188 * MiB);
+    CHECK_OK(reported.fit());
+    CHECK_EQ(reported.cfg.max_seqs, 1);
+    CHECK_EQ(reported.cfg.max_ctx, 65536);
+    CHECK(reported.cfg.weights_disk_tier);
+    CHECK(has(reported.notice, "4.09 GiB"));
+    CHECK(has(reported.notice, "much slower"));
+    DisplayCard incompatible(true, 4188 * MiB);
+    incompatible.weights.experts_no_file = incompatible.weights.experts;
+    CHECK_EQ(incompatible.fit(), RAD_E_NOMEM);
+    for (bool container : {false, true}) {
+        DisplayCard card(true, 4188 * MiB);
+        if (container) card.cfg.given["--weights-disk-tier"] = "off";
+        CHECK_EQ(card.fit(container), RAD_E_NOMEM);
+        CHECK_EQ(card.cfg.max_seqs, 2);
+        CHECK_EQ(card.cfg.max_ctx, 65536);
+        CHECK(!card.cfg.weights_disk_tier);
+        CHECK(has(card.notice, "4.09 GiB"));
+        CHECK(has(card.notice, "16384 tokens"));
+        CHECK(has(card.notice, "Close GPU-heavy apps"));
+    }
+    DisplayCard full(true, 10 * 1024 * MiB);
+    full.cfg.max_ctx = 8192;
+    CHECK_EQ(full.fit(), RAD_E_NOMEM);
+    CHECK(has(full.notice, "8192 tokens"));
 }
 
 RAD_TEST_MAIN()

@@ -31,10 +31,11 @@
 #include "rad_yarn.h"
 
 #include "abi_layout.h"
-#include "plugin/abi_layout_compat.h"
+#include "plugin/plugin_abi_check.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string>
@@ -82,9 +83,82 @@ void print_table(const std::vector<Row>& rows) {
 #if defined(_WIN64) && (defined(_M_X64) || defined(__x86_64__))
 TEST(the_windows_loader_requires_the_current_abi_fingerprint) {
     CHECK_EQ(RAD_ABI_VERSION, 50u);
+    CHECK_EQ(rad_abi_layout(), 0x1d3608c1c82e614dull);
+    CHECK_EQ(rad_plugin_abi_layout(), rad_abi_layout());
+    CHECK(!rad::plugin_abi_layout_matches(0xf522516bd1b5d30bull));
+    CHECK(!rad::plugin_abi_layout_matches(0x9590ed9d8b3fea05ull));
     CHECK(rad::plugin_abi_layout_matches(rad_abi_layout()));
     CHECK(!rad::plugin_abi_layout_matches(0x9c9e47f4e54c4b19ull));
     CHECK(!rad::plugin_abi_layout_matches(0x7f149ddad09b7e69ull));
+}
+
+TEST(the_windows_sdk_descriptor_is_bounded_and_identical_in_c_and_cpp) {
+    const uint8_t expected[] = { 'B','R','L','1', 28,0,0,0, 1,0,0,0, 50,0,0,0,
+                                 200,0,0,0, 240,0,0,0, 56,2,0,0 };
+    for (auto query : { brl_plugin_sdk_v1, brl_write_plugin_sdk_v1 }) {
+        uint8_t bytes[30];
+        std::memset(bytes, 0xab, sizeof bytes);
+        CHECK_EQ(query(nullptr, UINT32_MAX), 28u);
+        for (uint32_t count = 0; count < 28; ++count) CHECK_EQ(query(bytes + 1, count), 28u);
+        for (auto byte : bytes) CHECK_EQ(byte, 0xab);
+        CHECK_EQ(query(bytes + 1, 29), 28u);
+        CHECK_EQ(std::memcmp(bytes + 1, expected, sizeof expected), 0);
+        CHECK_EQ(bytes[0], 0xab);
+        CHECK_EQ(bytes[29], 0xab);
+    }
+}
+
+TEST(the_first_bad_export_stops_the_windows_abi_check) {
+    using rad::AbiFailure;
+    static uint32_t count, baseline;
+    static uint64_t hash;
+    static int corrupt, calls;
+    auto check = [](AbiFailure expected, int lookups, int invocations, const char* absent = "") {
+        int resolved = 0;
+        calls = 0;
+        const auto result = rad::check_plugin_abi([&](const char* name) -> void* {
+            ++resolved;
+            if (!std::strcmp(name, absent)) return nullptr;
+            if (!std::strcmp(name, "rad_plugin_abi_version"))
+                return reinterpret_cast<void*>(+[] { ++calls; return baseline; });
+            if (!std::strcmp(name, "brl_plugin_sdk_v1"))
+                return reinterpret_cast<void*>(+[](void* dst, uint32_t capacity) {
+                    ++calls;
+                    if (capacity != 28) return 0u;
+                    brl_plugin_sdk_v1(dst, capacity);
+                    if (corrupt >= 0) static_cast<uint8_t*>(dst)[corrupt] ^= 1;
+                    return count;
+                });
+            if (!std::strcmp(name, "rad_plugin_abi_layout"))
+                return reinterpret_cast<void*>(+[] { ++calls; return hash; });
+            return nullptr;
+        });
+        CHECK(result.failure == expected);
+        CHECK_EQ(resolved, lookups);
+        CHECK_EQ(calls, invocations);
+    };
+    baseline = 51;
+    check(AbiFailure::missing_version, 1, 0, "rad_plugin_abi_version");
+    check(AbiFailure::version, 1, 1);
+    baseline = 50;
+    check(AbiFailure::missing_sdk, 2, 1, "brl_plugin_sdk_v1");
+    corrupt = 0;
+    for (uint32_t bad : { 0u, 12u, 29u, UINT32_MAX }) {
+        count = bad;
+        check(AbiFailure::response_size, 2, 2);
+    }
+    count = 28;
+    for (auto failure : { AbiFailure::magic, AbiFailure::descriptor_size, AbiFailure::epoch,
+                          AbiFailure::baseline, AbiFailure::probe, AbiFailure::context, AbiFailure::batch }) {
+        check(failure, 2, 2);
+        corrupt += 4;
+    }
+    corrupt = -1;
+    check(AbiFailure::missing_layout, 3, 2, "rad_plugin_abi_layout");
+    hash = rad_plugin_abi_layout() ^ 1u;
+    check(AbiFailure::layout, 3, 3);
+    hash = rad_plugin_abi_layout();
+    check(AbiFailure::none, 3, 3);
 }
 #endif
 

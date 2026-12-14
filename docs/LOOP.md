@@ -130,7 +130,8 @@ model in that process uses the Looper's build. This has some consequences:
 
 ## How the port fits the engine
 
-The ABI stays at 50. The Looper's upstream adds a field to `RadBatch` (ABI 51) to carry which rows of
+Both stock and Looper DLLs use Radiance ABI 50 and Brilliance Windows SDK ABI 1. The Looper's
+upstream adds a field to `RadBatch` (ABI 51) to carry which rows of
 a batch are in a reasoning span. Brilliance carries that mask through two additive host functions
 instead (`abi/rad_reasoning_rows.h`): a plugin asks for the mask at declare with
 `rad_declare_reasoning_rows`, and reads it for the pass being issued with

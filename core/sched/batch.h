@@ -153,7 +153,8 @@ public:
 
     /* Bytes init() allocates on each rank's card (the step slab and, with an encoder, the media
      * regions), computed without allocating, for the VRAM budget. -1 if init() would refuse. */
-    static int64_t device_bytes(Program& prog, const Config& cfg, const KVGeom& kvg);
+    static int64_t device_bytes(Program& prog, const Config& cfg, const KVGeom& kvg,
+                                int64_t* shared_host_bytes = nullptr);
 
     /* Cause of a null return from build(): status == RAD_OK means the plan was empty (nothing to
      * do); status < 0 means staging failed. When seq != 0 the failure belongs to that single
@@ -496,6 +497,7 @@ private:
     int  layout(Program& prog, const Config& cfg);
     /* Fill the set's groups and sizes (dev_bytes, host_bytes) without reserving anything. */
     void size_set(Set& s, const std::vector<KVGroupInfo>& groups);
+    int64_t ring_bytes(const Set& set, int64_t* ranges = nullptr) const;
     int  alloc_set(Set& s, const std::vector<KVGroupInfo>& groups);
     void free_set(Set& s);
     /* Point every h_* at host staging based at `base`, and every d_* at rank 0's slab. */

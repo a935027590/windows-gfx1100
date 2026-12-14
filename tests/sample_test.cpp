@@ -2218,6 +2218,49 @@ TEST(thinking_bounds_hold_the_block_open_then_close_it_at_the_maximum) {
     CHECK_EQ(tok[0], 5);
 }
 
+TEST(split_reasoning_masks_only_a_complete_close_then_forces_each_remaining_token) {
+    HostChain ch(16, 1, 0);
+    NEED_CHAIN(ch)
+    SamplingParams sp = greedy_params();
+    const int32_t open[] = { 2, 3 };
+    const int32_t close[] = { 4, 5, 6, 7 };
+    sp.reasoning.set_open_seq(open, 2);
+    sp.reasoning.add_open_last_alt(8);
+    sp.reasoning.set_close_seq(close, 4);
+    sp.reasoning.add_close_first_alt(9);
+    sp.reasoning.add_close_last_alt(10);
+    sp.reasoning.add_close_last_alt(11);
+    sp.thinking_min_tokens = 4;
+    sp.thinking_budget = 4;
+    Request request = make_req(1, { 1 }, sp);
+    request.output = { 2, 8 };
+    std::vector<int32_t> chosen;
+    std::vector<float> logits(16, 0.0f);
+    logits[7] = 9.0f;
+    logits[10] = 8.0f;
+    logits[11] = 7.0f;
+    logits[1] = 6.0f;
+    CHECK_OK(ch.step({ &request }, logits, &chosen));
+    CHECK_EQ(chosen[0], 7);
+    request.output.insert(request.output.end(), { 9, 5, 6 });
+    CHECK_OK(ch.step({ &request }, logits, &chosen));
+    CHECK_EQ(chosen[0], 1);
+    request.output.push_back(1);
+    for (int32_t expected : { 4, 5, 6, 10 }) {
+        CHECK_OK(ch.step({ &request }, logits, &chosen));
+        CHECK_EQ(chosen[0], expected);
+        request.output.push_back(expected);
+    }
+    CHECK_OK(ch.step({ &request }, logits, &chosen));
+    CHECK_EQ(chosen[0], 7);
+    ReasoningCount count;
+    count.start(sp.reasoning);
+    for (int32_t token : request.output) count.push(sp.reasoning, token);
+    CHECK_EQ(count.body, 4LL);
+    CHECK_EQ(count.tokens, 10LL);
+    CHECK(!count.inside());
+}
+
 TEST(a_thinking_minimum_follows_each_speculative_tree_path) {
     HostChain ch(8, 1, 3);
     NEED_CHAIN(ch)
