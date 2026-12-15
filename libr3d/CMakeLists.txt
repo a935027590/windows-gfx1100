@@ -235,7 +235,9 @@ target_compile_definitions(libr3d PRIVATE R3D_DENSE_IQR R3D_EXPERT_IQR HALO_QUAN
 
 # Catalogue dump: prints every row and, on a card, calls each launch with a minimal valid input, to
 # catch transcription errors in the constraint table. It dlopens the plugin so an undefined symbol
-# in the .so is caught too.
+# in the .so is caught too. The Windows build does not compile it: the POSIX signals and the
+# sincosf() host reference are not available there.
+if(NOT WIN32)
 add_executable(r3d_selftest ${CMAKE_CURRENT_SOURCE_DIR}/r3d_selftest.cpp)
 # Links the HIP runtime to allocate the device buffers it feeds the kernels.
 target_link_libraries(r3d_selftest PRIVATE radiance::abi ${CMAKE_DL_LIBS} ${RAD_HIP_RUNTIME})
@@ -249,6 +251,7 @@ set_target_properties(r3d_selftest PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_B
 # Installed beside the tools, so the image can run the rows' own card checks without a build tree:
 #   r3d_selftest <home>/kernels/libr3d.so [--case <row>]
 install(TARGETS r3d_selftest RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
 # C++17, the standard all radiance plugins build device code with.
 set_target_properties(libr3d PROPERTIES HIP_STANDARD 17 HIP_STANDARD_REQUIRED ON)
