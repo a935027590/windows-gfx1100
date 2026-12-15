@@ -98,6 +98,18 @@ VramHeldCall vram_held_call(int64_t capacity, int64_t free, const VramHolders& h
     if (!h.known || capacity <= 0) return c;
     c.own = std::max<int64_t>(h.self, 0);
     c.others = vram_holders_total(h);
+    /* Windows' per-process "Dedicated Usage" counters can exceed the card's capacity on a
+     * display-driving adapter (on the RX 7900 XT here dwm.exe alone reported 24.25 GiB of a
+     * 19.98 GiB card, while hipMemGetInfo reported 19.84 GiB free). Such a reading cannot be
+     * dedicated VRAM; counting it on top of the free reading refuses every load. Leave the
+     * counters out when they exceed the card and use the runtime's free reading alone. */
+    if (c.others > capacity) {
+        c.why = fmt("%s measured; Windows' counters report %s held by other processes, more than "
+                    "the card's %s, so the counters are not a dedicated-memory reading here and "
+                    "are ignored", humanb(c.measured).c_str(), humanb(c.others).c_str(),
+                    humanb(capacity).c_str());
+        return c;
+    }
     if (c.others <= 0) {
         c.why = fmt("%s measured (this process %s per Windows' counters); no other process holds "
                     "any of it", humanb(c.measured).c_str(), humanb(c.own).c_str());
