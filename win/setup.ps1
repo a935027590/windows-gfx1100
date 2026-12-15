@@ -187,14 +187,14 @@ $git = Get-Command git.exe -ErrorAction SilentlyContinue
 if ($git) { Say-Ok ((& git.exe --version) -join '') } else { Say-Bad 'git is not on PATH' }
 
 Say-Step 'AMD driver'
-# Any RDNA4 card: gfx1201 (Radeon AI PRO R9700 and R9600 cards, the RX 9070 series) or gfx1200 (the RX
-# 9060 series), by the name Windows gives it.
-$rdna4 = @(Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match '(?i)\bR9[0-9]00\b|\bRX\s*90[67]0' })
-if ($rdna4.Count -eq 0) { Say-Warn 'no RDNA4 card (Radeon AI PRO R9700, RX 9070 or RX 9060 series) present (fine for a host-only build)' }
+# Any supported card: gfx1201 (Radeon AI PRO R9700 and R9600 cards, the RX 9070 series), gfx1200 (the
+# RX 9060 series) or the gfx1100 source-build target (RX 7900 series), by the name Windows gives it.
+$cards = @(Get-PnpDevice -Class Display -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match '(?i)\bR9[0-9]00\b|\bRX\s*90[67]0|\bRX\s*7900\b' })
+if ($cards.Count -eq 0) { Say-Warn 'no supported card (Radeon AI PRO R9700, RX 9070/9060 series, RX 7900 series) present (fine for a host-only build)' }
 else {
-  $chips = @($rdna4 | ForEach-Object { if ($_.FriendlyName -match '(?i)RX\s*9060') { 'gfx1200' } else { 'gfx1201' } })
-  $drv = (Get-PnpDeviceProperty -InstanceId $rdna4[0].InstanceId -KeyName DEVPKEY_Device_DriverVersion -ErrorAction SilentlyContinue).Data
-  Say-Info ("{0} x RDNA4: {1}; driver {2}" -f $rdna4.Count, ((@(for ($i = 0; $i -lt $rdna4.Count; $i++) { "$($rdna4[$i].FriendlyName) ($($chips[$i]))" })) -join ', '), $drv)
+  $chips = @($cards | ForEach-Object { if ($_.FriendlyName -match '(?i)RX\s*9060') { 'gfx1200' } elseif ($_.FriendlyName -match '(?i)RX\s*7900') { 'gfx1100' } else { 'gfx1201' } })
+  $drv = (Get-PnpDeviceProperty -InstanceId $cards[0].InstanceId -KeyName DEVPKEY_Device_DriverVersion -ErrorAction SilentlyContinue).Data
+  Say-Info ("{0} x supported card: {1}; driver {2}" -f $cards.Count, ((@(for ($i = 0; $i -lt $cards.Count; $i++) { "$($cards[$i].FriendlyName) ($($chips[$i]))" })) -join ', '), $drv)
   $missing = @($chips | Sort-Object -Unique | Where-Object { $GpuTargets -notcontains $_ })
   if ($missing.Count) { Say-Warn "this machine has a $($missing -join ' and ') card, which -GpuTarget $($GpuTargets -join ',') leaves out" }
   if ($drv -and ([version]$drv -lt $MinDriver)) { Say-Warn "driver $drv is older than $MinDriver (idle VRAM is moved to system RAM) and than $TestedDriver, the tested driver; update it" }
