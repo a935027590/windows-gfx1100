@@ -1,0 +1,46 @@
+# Brilliance profile: Swift Qwen4-35B-A3B IQ8R-V4 + DFlash2 on one RX 7900 XT 20 GB (gfx1100).
+#
+# Source-build preview for the gfx1100 target. The CPU tail is off unless enabled in the shell:
+#   $env:RADIANCE_CPU_TAIL='1'; $env:RADIANCE_CPU_TAIL_THREADS='12'; .\serve.ps1 swift-iq8r-512k-c4096
+# The tail computes the host-pool rotated-int8 experts on the CPU (AVX-512 or AVX2 VNNI needed).
+#
+# 512K window with chunk 4096: 4096 x (512K / 4) x 4 B is 2 GiB, the QSA score-plane limit.
+# checkpoint-interval must also be 4096 or the chunk is capped at 2048. prefix-cache-mib is 0 so the
+# benchmark prompt is prefilled each time.
+#
+# Measured on RX 7900 XT 20 GB (llama-benchy 0.4.0, pp512/tg256, --no-cache; 0/30k 3 runs, 500k 1 run):
+#   0 ctx TTFT 0.857 s, decode 256 73.1 t/s; 30k prefill 3,449.6 t/s, decode 72.4 t/s;
+#   500k prefill 2,683.0 t/s, decode 256 60.5 t/s. The CPU tail reported merge timeouts 0.
+# gpu-headroom-mib is 2048 (the WSL profile used 1024) because the test card also drives a display.
+#
+# The model file: davetha/Swift-Qwen4-35B-A3B-Radiance-IQ8R-V4-DFlash2, revision 292e5e6cc7f5561f85ebaec0073bf150328f2164,
+# swift-qwen4-35b-a3b-iq8r-v4-df2.rad, 54.20 GiB. The 1M IQ3R profile is separate.
+# brilliance-fetch: davetha/Swift-Qwen4-35B-A3B-Radiance-IQ8R-V4-DFlash2 292e5e6cc7f5561f85ebaec0073bf150328f2164 swift-qwen4-35b-a3b-iq8r-v4-df2.rad
+server:
+  host: 127.0.0.1
+  port: 8000
+memory:
+  gpu-headroom-mib: 2048
+  queue-reserve: 4
+scheduler:
+  load-timeout: 600s
+models:
+  swift-iq8r-df2:
+    model: D:/models/hf/davetha/Swift-Qwen4-35B-A3B-Radiance-IQ8R-V4-DFlash2/swift-qwen4-35b-a3b-iq8r-v4-df2.rad
+    tp: 1
+    kv-cache-dtype: i4r
+    max-num-seqs: 1
+    max-model-len: 524288
+    num-speculative-tokens: 7
+    draft-window: adaptive
+    draft-suffix: off
+    draft-suffix-max: 6
+    placement: expert_tiered
+    host-pool-mib: 30720
+    ngram-placement: disk
+    kv-resident: 524288
+    checkpoint-slots: 32
+    vision-tower-placement: ram
+    max-num-batched-tokens: 4096
+    checkpoint-interval: 4096
+    prefix-cache-mib: 0
