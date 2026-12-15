@@ -1,7 +1,9 @@
 # Brilliance profile: Swift Qwen4-35B-A3B IQ8R-V4 + DFlash2 on one RX 7900 XT 20 GB (gfx1100).
 #
 # Source-build preview for the gfx1100 target. The CPU tail is off unless enabled in the shell:
-#   $env:RADIANCE_CPU_TAIL='1'; $env:RADIANCE_CPU_TAIL_THREADS='12'; .\serve.ps1 swift-iq8r-512k-c4096
+#   $env:RADIANCE_CPU_TAIL='1'; $env:RADIANCE_CPU_TAIL_THREADS='24'; .\serve.ps1 swift-iq8r-512k-c4096
+# Leave RADIANCE_CPU_TAIL_CPU0 unset; 24 workers with the default start was the fastest setting
+# on the 7950X test host (32 threads, and starting at CPU 1 or 2, were slower).
 # The tail computes the host-pool rotated-int8 experts on the CPU (AVX-512 or AVX2 VNNI needed).
 #
 # 512K window with chunk 4096: 4096 x (512K / 4) x 4 B is 2 GiB, the QSA score-plane limit.
@@ -9,8 +11,8 @@
 # benchmark prompt is prefilled each time.
 #
 # Measured on RX 7900 XT 20 GB (llama-benchy 0.4.0, pp512/tg256, --no-cache; 0/30k 3 runs, 500k 1 run):
-#   0 ctx TTFT 0.857 s, decode 256 73.1 t/s; 30k prefill 3,449.6 t/s, decode 72.4 t/s;
-#   500k prefill 2,683.0 t/s, decode 256 60.5 t/s. The CPU tail reported merge timeouts 0.
+#   0 ctx TTFT 0.775 s, decode 256 77.7 t/s; 30k prefill 3,472.7 t/s, decode 74.6 t/s;
+#   500k prefill 2,625.1 t/s, decode 256 71.2 t/s. The CPU tail reported merge timeouts 0.
 # gpu-headroom-mib is 2048 (the WSL profile used 1024) because the test card also drives a display.
 #
 # The model file: davetha/Swift-Qwen4-35B-A3B-Radiance-IQ8R-V4-DFlash2, revision 292e5e6cc7f5561f85ebaec0073bf150328f2164,
