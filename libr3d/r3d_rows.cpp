@@ -3554,6 +3554,13 @@ extern "C" int rad_plugin_uses_generic(void) { return 1; }
  * open, so a container without /dev/kfd sees the CPU node alone; with no topology at all there is
  * no card, and the library declines too. */
 extern "C" int rad_plugin_open(void) {
+#ifdef _WIN32
+    /* Windows has no KFD topology (/sys/class/kfd/kfd/topology/nodes). The loader compares this
+     * library's build_target with the HIP device architecture and filters its rows per device, so
+     * the Linux sysfs probe here would make libr3d decline every Windows machine. This local
+     * build contains only the gfx11 code objects (RAD_GPU_TARGETS=gfx1100). */
+    return RAD_OK;
+#else
     const char* root = "/sys/class/kfd/kfd/topology/nodes";
     DIR* d = opendir(root);
     if (!d) return RAD_E_UNSUPPORTED;
@@ -3572,4 +3579,5 @@ extern "C" int rad_plugin_open(void) {
     }
     closedir(d);
     return gfx11 ? RAD_OK : RAD_E_UNSUPPORTED;
+#endif
 }
