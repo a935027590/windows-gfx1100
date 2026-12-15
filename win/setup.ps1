@@ -39,12 +39,14 @@
 .PARAMETER Force
   Re-extract and recreate everything under .toolchain\ (the downloads are kept when they match).
 .PARAMETER GpuTarget
-  The card architectures the device libraries and kernels are built for, one or both of gfx1201
-  (Radeon AI PRO R9700, RX 9070 series) and gfx1200 (RX 9060 series; preview), as a list
-  (-GpuTarget gfx1201,gfx1200, or "gfx1201;gfx1200"). The released package is built for both: each
-  GPU module then holds a code object per chip and the engine loads the card's own. One target
-  makes a smaller, faster developer toolchain. Without it, the targets already in
-  .toolchain\toolchain.json are kept; a fresh setup uses both.
+  The card architectures the device libraries and kernels are built for, one or more of gfx1201
+  (Radeon AI PRO R9700, RX 9070 series), gfx1200 (RX 9060 series; preview) and gfx1100
+  (Radeon RX 7900 series; source-build preview), as a list (-GpuTarget gfx1201,gfx1200, ...).
+  The released package is built for gfx1201 and gfx1200: each GPU module then holds a code object
+  per chip and the engine loads the card's own. One target makes a smaller, faster developer
+  toolchain. Without it, the targets already in .toolchain\toolchain.json are kept; a fresh setup
+  uses gfx1201 and gfx1200. gfx1100 is an explicit opt-in (-GpuTarget gfx1100) and is not in the
+  release package yet.
 #>
 [CmdletBinding()]
 param(
@@ -67,7 +69,9 @@ $Manifest  = Join-Path $Toolchain 'toolchain.json'
 # THE GPU TARGETS, in a fixed order (gfx1201 first: the package's primary chip). A list may come as
 # an array or as one string split on commas or semicolons (powershell -File joins an array into one
 # comma-joined argument).
-$KnownTargets = @('gfx1201', 'gfx1200')
+$KnownTargets = @('gfx1201', 'gfx1200', 'gfx1100')
+# The two chips a fresh setup installs; gfx1100 is an explicit source-build target for now.
+$DefaultTargets = @('gfx1201', 'gfx1200')
 function ConvertTo-TargetList([string[]]$Names) {
   $want = @($Names | ForEach-Object { "$_" -split '[,; ]+' } | Where-Object { $_ } | ForEach-Object { $_.Trim().ToLowerInvariant() })
   foreach ($t in $want) { if ($KnownTargets -notcontains $t) { throw "-GpuTarget: '$t' is not one of $($KnownTargets -join ', ')" } }
@@ -75,10 +79,10 @@ function ConvertTo-TargetList([string[]]$Names) {
 }
 # No -GpuTarget: keep the targets this toolchain was set up for, so re-running setup (or an update)
 # never changes them. The manifest's gpu_targets (0.4.5 on), or its older single gpu_target. A fresh
-# setup uses both.
+# setup uses the two package targets; gfx1100 stays opt-in.
 if ($GpuTarget) { $GpuTargets = @(ConvertTo-TargetList $GpuTarget) }
 else {
-  $GpuTargets = $KnownTargets
+  $GpuTargets = $DefaultTargets
   if (Test-Path $Manifest) {
     try {
       $prevM = Get-Content -Raw -Path $Manifest | ConvertFrom-Json
@@ -97,6 +101,7 @@ $RocmVersion = '10.2.0'
 $DeviceSha = @{
   gfx1201 = '1a002f3552287c49886f57afc8868db34603cd7189fd3431256dc7c724e57577'
   gfx1200 = '7f1145898c2c7789c96696dcfa7fba2b94326e97fdbfb677ddc6ac6b11c4d3d0'
+  gfx1100 = '3b7e70b6ac994570c3167efd1347501c05fdce81a0c1a52b5befd83a4cab13c7'
 }
 # AMD's index moved under core/ (the old .../rocm/whl-next answers with a 301 to it). The index
 # publishes no SHA-256: the ROCm pins below were computed from the files as downloaded (2026-12-01).
