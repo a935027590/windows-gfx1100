@@ -361,19 +361,17 @@ class PluginAuditTest(unittest.TestCase):
         rep = self.package(drop={"share/radiance/kernels/libr4d.dll"})
         self.assertIn("libr4d.dll is missing", "\n".join(rep.errors))
 
-    def test_opencast_home_is_complete(self):
-        for path in ("kernels/opencast.dll", "python/ocast_cli.py"):
-            rep = self.package(drop={"share/radiance-opencast/" + path})
-            self.assertIn(path + " is missing", "\n".join(rep.errors))
+    def test_disabled_plugins_absent_from_catalog(self):
+        with (TOOLS.parent / "cmake/package.tsv").open(encoding="utf-8") as catalog:
+            projects = {line.split("\t", 1)[0] for line in catalog}
+        self.assertTrue({"opencast", "looper"}.isdisjoint(projects))
 
     def test_missing_plugin_home_and_architectures(self):
         rep = self.package(drop={"share/radiance-ernie55/kernels/libr4d_ernie55.dll",
-                                 "share/radiance/architectures/bailing_ktq.dll",
-                                 "share/radiance-looper/kernels/loopk.dll"})
+                                 "share/radiance/architectures/bailing_ktq.dll"})
         text = "\n".join(rep.errors)
         self.assertIn("libr4d_ernie55", text)
         self.assertIn("bailing_ktq.dll is missing", text)
-        self.assertIn("loopk.dll is missing", text)
 
     def test_cpu_package_requires_only_its_catalog(self):
         self.assertEqual(self.package(cpu=True).errors, [])

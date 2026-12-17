@@ -1,4 +1,4 @@
-/* wire.h -- PPC-1's step and sampler messages (artifacts/pm/r034/ppc1/PPC-AUDIT.md, section 5).
+/* wire.h -- PPC-1's step and sampler messages.
  *
  * Brilliance (ppc2-seam): rank 0 decides every step; a follower applies those decisions to its own
  * card. With the seam on (BRILLIANCE_PPC_SEAM=1) the decisions cross as bytes even inside one

@@ -183,6 +183,26 @@ class ConversationTests(unittest.TestCase):
                 self.review(choice)
         self.assertEqual(self.review(choice)["retained"], 2)
 
+    def check_branch_modes(self, mode):
+        self.seed()
+        store_json(self.history.path(SOURCE), {**self.record, "mode": mode})
+        self.assertEqual(self.open()["mode"], mode)
+        fork = self.choice(1)
+        child = self.commit(fork, self.review(fork))["id"]
+        edit = self.choice(2, "edit")
+        recovery = self.commit(edit, self.review(edit), text="replacement", keepAttachments=False)["recovery"]
+        self.ready()
+        for identifier in (child, recovery):
+            with self.subTest(branch=identifier):
+                self.assertEqual(self.chat.saved(identifier)["mode"], mode)
+                self.assertEqual(self.open(identifier)["mode"], mode)
+
+    def test_chat_fork_and_before_edit_reopen_in_chat(self):
+        self.check_branch_modes("chat")
+
+    def test_agent_fork_and_before_edit_reopen_in_agent(self):
+        self.check_branch_modes("agent")
+
     def test_fork_keeps_private_form_tool_policy(self):
         self.seed()
         for policy in (["native-private-tool"], True):

@@ -116,7 +116,7 @@ const live = element(detail, "p", "", "hint");
 const providerNote = element(detail, "p", "", "hint");
 const controls = element(detail, "div", "", "recipe-actions");
 const run = button(controls, "Run now", () => void mutate("run-now"));
-const stop = button(controls, "Cancel run", () => void mutate("cancel-run"));
+let stop;
 const pause = button(controls, "Pause", () => void mutate(current.paused ? "unpause" : "pause"));
 const edit = button(controls, "Edit cron", () => openTiming());
 const replace = button(controls, "Replace recipe or setup", () => void chooseRecipe(current, replace));
@@ -391,8 +391,22 @@ function renderDetail(data) {
   edit.disabled = replace.disabled = remove.disabled = busy || mutating;
   run.disabled = busy || mutating || !current.provider_enabled;
   pause.disabled = busy || mutating || (current.paused && !current.provider_enabled);
-  stop.disabled = !data.active.running || mutating;
+  // A poll that changes the run must not retarget a button already being pressed.
+  const id = current.id, session = data.active.session_id;
+  if (!stop || stop.dataset.job !== id || stop.dataset.session !== (session || "")) {
+    stop?.remove();
+    const control = button(controls, "Cancel run", () => {
+      if (control === stop && current?.id === id && session) void mutate("cancel-run", { session_id: session });
+    });
+    control.dataset.job = id;
+    control.dataset.session = session || "";
+    pause.before(control);
+    stop = control;
+  }
   stop.hidden = !data.active.running;
+  stop.disabled = !data.active.can_cancel || data.active.cancelling || mutating;
+  if (data.active.cancelling) live.textContent += " · Cancellation pending";
+  else if (data.active.running && !data.active.can_cancel) live.textContent += " · Individual cancellation unavailable";
   const key = JSON.stringify(data.runs);
   if (key !== historyKey) {
     historyKey = key;
@@ -479,7 +493,7 @@ async function mutate(action, fields = {}, message = notice, modal) {
     } else if (action === "run-now") {
       notice.textContent = result.accepted ? "Run requested." : "A run is already active.";
     } else if (action === "cancel-run") {
-      notice.textContent = result.cancellation_requested ? "Cancellation requested." : "The run already ended.";
+      if (result.cancellation_requested) live.textContent = "Cancellation pending…";
     } else {
       notice.textContent = "Schedule updated.";
     }

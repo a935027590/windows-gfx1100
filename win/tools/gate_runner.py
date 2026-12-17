@@ -239,8 +239,8 @@ def judge_text(text, judge, tok, exit_code=None):
     return problems, details, counts, skips
 
 
-# A smoke summary's layout line (win/investigations/release/smoke.ps1, and any release kit's runner that
-# writes the same summary): "layout <tag>: <profile> on bus(es) <buses>".
+# A smoke summary's layout line (written by the release's smoke runner, and any runner that writes the
+# same summary): "layout <tag>: <profile> on bus(es) <buses>".
 SMOKE_LAYOUT = re.compile(r"\blayout (\S+): (\S+) on bus\(es\) ([0-9][0-9,]*)")
 
 
@@ -479,7 +479,7 @@ class Runner:
             return "needs cards on buses %s; this run leases %s" % (
                 ",".join(map(str, sorted(cards))), ",".join(map(str, sorted(self.allow_cards))) or "none")
         if cls in ("M", "S") and not self.solo:
-            return "class %s runs alone in a solo window the manager records; none given (--solo-window)" % cls
+            return "class %s runs alone in a solo window the operator records; none given (--solo-window)" % cls
         for need in gate.get("needs", []):
             if need == "source" and not self.cand.source:
                 return "needs the source tree (--source: a clone at the snapshot commit)"
@@ -742,7 +742,7 @@ class Runner:
             smokes, why = gate["smokes"], []
             if smokes == "readme":
                 # The list is README's recommended quants in the source tree, derived now, never copied
-                # (the owner, 2026-12-06): a changed recommendation is smoked by the next release.
+                # (since 2026-12-06): a changed recommendation is smoked by the next release.
                 smokes, why = readme_smokes(self.cand.source or REPO)
                 details.append("smoke list from %s's README: %s" % ("the source tree" if self.cand.source else "the runner's checkout",
                                                                     ", ".join("%s (%d card%s)" % (s["profile"], s["tp"], "s" if s["tp"] > 1 else "")
@@ -1310,7 +1310,7 @@ def main(argv=None):
     ap.add_argument("--source", default="", help="a clone at the snapshot commit (the build clone)")
     ap.add_argument("--criteria", default="", help="the performance criteria file (JSON, %s)" % CRITERIA_SCHEMA)
     ap.add_argument("--allow-cards", default=None, help="PCI buses this run holds, e.g. 3,9 (default: none)")
-    ap.add_argument("--solo-window", default="", help="the manager's note of the solo window (M and S gates)")
+    ap.add_argument("--solo-window", default="", help="the operator's note of the solo window (M and S gates)")
     ap.add_argument("--build-lease", default="", help="a lease folder taken (mkdir) around gates marked lease: build")
     ap.add_argument("--lease-wait", type=int, default=0, help="seconds to wait for the build lease (default 0)")
     ap.add_argument("--only", default="", help="run these gate ids; the rest are recorded as skipped")

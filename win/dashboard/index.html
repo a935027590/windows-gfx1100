@@ -183,6 +183,7 @@
             </div>
             <p id="attachment-status" class="hint" role="status" hidden></p>
             <p id="chat-state" class="hint chat-state" role="status">Load a model to enable chat.</p>
+            <p id="chat-policy-error" class="hint error" role="alert" hidden></p>
             <p id="chat-error" class="hint" role="status"></p>
           </form>
         </div>
@@ -209,6 +210,7 @@
       <header class="view-header">
         <h1 id="models-title">Local Models</h1>
         <div class="header-actions">
+          <button type="button" class="secondary" id="native-file" hidden>Local .rad file without a preset</button>
           <button type="button" class="secondary" id="scan-settings-open">Detect local models…</button>
           <a class="button-link quiet" href="https://github.com/adamczhang/Brilliance#recommended-models" target="_blank" rel="noreferrer">Official model list ↗</a>
         </div>
@@ -297,6 +299,11 @@
                   <label for="model-path">Use a different file</label>
                   <div class="input-row"><input id="model-path" placeholder="Paste a local .rad path" spellcheck="false"><button type="button" id="browse" class="secondary">Browse</button></div>
                 </details>
+                <div id="patch-picker" hidden>
+                  <label for="plugin">Model patch</label>
+                  <select id="plugin" aria-describedby="patch-status" disabled></select>
+                  <p id="patch-status" class="hint" role="status"></p>
+                </div>
                 <details class="load-settings" id="load-settings">
                   <summary>Advanced</summary>
                   <div class="tuning">
@@ -319,9 +326,26 @@
                 <div id="memory-estimate" hidden>
                   <button class="secondary" id="estimate-memory" type="button" aria-describedby="estimate-status" disabled>Estimate GPU memory</button>
                   <p id="estimate-status" class="hint" role="status"></p>
+                  <button class="secondary" id="scan-model-folder" type="button" hidden>Scan this file’s folder…</button>
+                  <p id="estimate-note" class="hint"></p>
+                  <ul id="estimate-changes" class="estimate-list" aria-label="Settings the engine changed"></ul>
+                  <div id="estimate-refusal" class="estimate-refusal" hidden>
+                    <p id="estimate-limit"></p>
+                    <dl class="endpoint-details" id="estimate-shortfall"></dl>
+                    <p class="hint">This is an estimate. Load is not blocked: it checks memory when it starts.</p>
+                  </div>
+                  <div id="estimate-freshness" hidden>
+                    <p class="estimate-age"><span id="estimate-state" class="fit-badge unknown"></span> <span id="estimate-age"></span></p>
+                    <ul id="estimate-reasons" class="estimate-list" aria-label="Why this estimate is stale"></ul>
+                    <p id="estimate-live" class="hint"></p>
+                    <button class="secondary" id="estimate-refresh" type="button" hidden>Check memory now</button>
+                  </div>
                   <details id="estimate-figures" hidden>
                     <summary id="estimate-summary">Planned GPU memory</summary>
                     <dl class="endpoint-details" id="estimate-components"></dl>
+                    <p id="estimate-tiers-title" class="estimate-subhead" hidden>Expert placement</p>
+                    <dl class="endpoint-details" id="estimate-tiers"></dl>
+                    <p id="estimate-unknown" class="hint"></p>
                     <p class="hint">KV capacity is a budget. Model-held memory is reported after loading. <span data-glossary="kv"></span></p>
                   </details>
                 </div>
@@ -376,8 +400,13 @@
           <h2 id="bench-config-title">Configure a run</h2>
           <form id="bench-config">
             <div class="bench-main">
-              <label for="bench-profile">Model <select id="bench-profile" required></select></label>
+              <label for="bench-profile">Model profile <select id="bench-profile" required></select></label>
               <label>Preset <select id="bench-preset"><option value="quick">Quick</option><option value="standard">Standard</option></select></label>
+            </div>
+            <div id="bench-patch-picker" hidden>
+              <label for="bench-plugin">Model patch</label>
+              <select id="bench-plugin" aria-describedby="bench-patch-status" disabled></select>
+              <p id="bench-patch-status" class="hint" role="status"></p>
             </div>
             <fieldset id="bench-phases">
               <legend>Phases</legend>
@@ -516,7 +545,8 @@
         <summary>.goosehints</summary>
         <form id="goose-hints-form">
           <label><span id="goose-hints-path"></span><textarea id="goose-hints" rows="5"></textarea></label>
-          <button class="secondary" type="submit">Save hints</button>
+          <p class="hint error" id="goose-hints-error" role="status"></p>
+          <button id="goose-save-hints" class="secondary" type="submit" disabled>Save hints</button>
         </form>
       </details>
     </div>

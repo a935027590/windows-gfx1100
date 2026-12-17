@@ -422,6 +422,10 @@ summary { font-weight: 630; }
 .catalog-row[aria-pressed="true"] { border-color: var(--strong-line); color: var(--red-dark); background: var(--red-soft); }
 .catalog-row strong { font-weight: 680; }
 .catalog-row small { color: var(--muted); font-size: 11px; font-weight: 470; }
+.local-preset { padding: 6px 9px 10px; }
+.local-preset select, #plugin { font-size: 13px; text-overflow: ellipsis; }
+.local-preset .hint, #patch-status { margin-top: 5px; }
+.local-preset .local-path { margin: 0 0 6px; }
 /* All: a family's profiles under one heading, each row named by what sets it apart. */
 .catalog-family { margin: 10px 9px 2px; color: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; overflow-wrap: anywhere; }
 .catalog-row.in-family { padding-left: 17px; }
@@ -460,6 +464,16 @@ summary { font-weight: 630; }
 .download-progress progress { width: min(100%, 28rem); accent-color: var(--red); }
 .endpoint-details { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
 .endpoint-details dd { margin: 0; overflow-wrap: anywhere; }
+/* Memory estimate details: advisory figures under the estimate button. */
+.estimate-list { margin: 5px 0 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
+.estimate-list:empty { display: none; }
+.estimate-age { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.estimate-age #estimate-state { white-space: normal; }
+.estimate-refusal { margin-top: 6px; padding: 5px 9px; border-left: 2px solid var(--strong-line); font-size: 12px; overflow-wrap: anywhere; }
+.estimate-refusal p { margin: 0 0 4px; }
+#estimate-refresh { margin-top: 6px; }
+.estimate-subhead { margin: 8px 0 3px; font-size: 12px; font-weight: 600; }
+#memory-estimate .endpoint-details :is(dt, dd) { min-width: 0; overflow-wrap: anywhere; }
 #api-mode { width: auto; min-height: auto; }
 #api-auth-fields { margin-top: 0.65rem; }
 .input-row { display: flex; gap: 7px; }
@@ -633,6 +647,9 @@ dialog::backdrop { background: var(--backdrop); }
 }
 @media (max-width: 540px) {
   .tuning { grid-template-columns: minmax(0, 1fr); }
+  /* Estimate figures stack, label over value, so nothing scrolls sideways on a phone. */
+  #memory-estimate .endpoint-details { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  #memory-estimate .endpoint-details dd { margin-bottom: 4px; }
   /* Icons only, so every workspace fits on one row; the current one keeps its name. Names stay for screen
      readers and as tooltips. */
   .rail nav { justify-content: space-between; overflow-x: visible; }
@@ -736,8 +753,7 @@ dialog::backdrop { background: var(--backdrop); }
 .welcome-audience { font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
 .help-icon { display: inline-grid; place-items: center; border: 1.5px solid currentColor; border-radius: 50%; font-weight: 700; font-size: 11px; line-height: 1; }
 .help-icon::before { content: none; }
-.recipes-body.no-recipes .recipes-search,
-.recipes-body.no-recipes [data-recipes-mount="schedules"] { display: none; }
+.recipes-body.no-recipes .recipes-search { display: none; }
 @media (forced-colors: active) {
   .fit-badge, .start-here { border-color: CanvasText; color: CanvasText; }
 }

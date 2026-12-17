@@ -437,6 +437,39 @@ function Test-UpdPackage([string]$dir, [string]$ver, [switch]$Hashes) {
   $man = Read-UpdJson (Join-Path $dir 'MANIFEST.json')
   if (-not $man) { $bad.Add('MANIFEST.json cannot be read'); return $bad }
   if ("$($man.brilliance)" -ne $ver) { $bad.Add("MANIFEST.json says version '$($man.brilliance)', the release is $ver") }
+  # Earlier and CPU-only packages have no BRT. A declared or present private
+  # supervisor must use the integrated layout, including on rollback.
+  $rt = $man.brilliance_runtime
+  if ($man.PSObject.Properties['brilliance_runtime'] -or (Test-Path -LiteralPath (Join-Path $dir 'runtime\brt')) -or
+      @($man.files.PSObject.Properties.Name -like 'runtime/brt/*').Count) {
+    if ($rt.schema -ne 2 -or $rt.mode -ne 'integrated' -or $rt.device -ne 'brt-hip' -or
+        $rt.supervisor -ne 'runtime/brt/radiance.exe' -or $rt.rank -ne 'bin/radiance.exe' -or
+        -not $man.source_commit -or $rt.source_commit -ne $man.source_commit -or
+        $man.files.'runtime/brt/radiance.exe' -eq $man.files.'bin/radiance.exe') {
+      $bad.Add('invalid Brilliance Runtime identity')
+    }
+    $required = @('runtime/brt/radiance.exe', 'bin/radiance.exe', 'dashboard/model_plugins.py',
+                  'libexec/brilliance/native-local.yaml')
+    foreach ($name in @($man.files.PSObject.Properties.Name -like 'bin/*.dll')) {
+      $dll = $name.Substring(4)
+      if ($dll -in 'WebView2Loader.dll','amdhip64_7.dll','amd_comgr.dll','rocm_kpack.dll') { continue }
+      if ($man.files."runtime/brt/$dll" -ne $man.files.$name) { $bad.Add("runtime dependency mismatch for $dll") }
+    }
+    foreach ($rel in $required) {
+      if (-not $man.files.$rel) { $bad.Add("$rel is not in MANIFEST.json") }
+    }
+    # A flat install can contain locally edited profiles. Recheck executable
+    # content before switching back without rejecting those profile edits.
+    if (-not $Hashes) {
+      foreach ($rel in $man.files.PSObject.Properties.Name) {
+        if ($rel -notmatch '^(bin/|runtime/brt/|dashboard/|libexec/|share/radiance/|serve\.ps1$)') { continue }
+        $p = Join-Path $dir $rel
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { $bad.Add("$rel is missing") }
+        elseif ((Get-UpdSha $p) -ne $man.files.$rel) { $bad.Add("$rel does not match MANIFEST.json") }
+        if ($bad.Count -ge 8) { return $bad }
+      }
+    }
+  }
   $packageVersion = ConvertTo-UpdVersion $ver
   if ($packageVersion -and (Compare-UpdVersion $packageVersion (ConvertTo-UpdVersion '0.4.3-0')) -ge 0) {
     foreach ($rel in $UpdSchedulerFiles) {

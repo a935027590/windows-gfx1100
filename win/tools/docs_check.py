@@ -57,8 +57,6 @@ RELEASE_DOCS = [
     ("win/rdna4/VALIDATE-GFX1200.md", "docs/VALIDATE-GFX1200.md"),   # the 0.4.5 name: points at VALIDATE-RDNA4.md
     ("win/SERVER.md", "docs/SERVER.md"),
     ("win/TERMS-OF-USE.md", "docs/TERMS-OF-USE.md"),
-    ("docs/LOOP.md", "docs/LOOP.md"),
-    ("docs/HC-CASCADE.md", "docs/HC-CASCADE.md"),
     ("win/model-licenses/index.md", "share/doc/radiance/model-licenses/index.md"),
     ("win/tools/stacks/README.md", "tools/STACKS.md"),
     ("win/licenses/THIRD-PARTY.md", "share/doc/radiance/third_party/THIRD-PARTY.md"),
@@ -103,13 +101,10 @@ PACKAGE_FILES = {
     "share/doc/radiance/model-licenses": "win/model-licenses",
     "share/radiance": None,
     "share/radiance/recipes": None,
-    # The Looper's plugin home (docs/LOOP.md): its qwen4exp_fp8 build and loopk, from the build.
-    "share/radiance-looper": None,
     # ERNIE-5.5's plugin home (plugin/ernie55): libr4d_ernie55, from the build.
     "share/radiance-ernie55": None,
     # RadianceQwen4's plugin home (plugin/qwen4): libr4d_qwen4, from the build.
     "share/radiance-qwen4": None,
-    "share/radiance-opencast": None,
     "profiles": "win/profiles",
     "bin": None,
     "tools": None,
@@ -268,7 +263,7 @@ def check_tick(root, doc, n, tok, rep):
         return
     if t.startswith("share/radiance/") and not t.startswith("share/radiance/recipes"):
         return
-    if t.startswith(("share/radiance-looper/", "share/radiance-ernie55/", "share/radiance-qwen4/", "share/radiance-opencast/")):
+    if t.startswith(("share/radiance-ernie55/", "share/radiance-qwen4/")):
         return
     if t.startswith("share/radiance/recipes/"):
         # The build installs data/recipes as share/radiance/recipes (win/cmake/RadWindows.cmake),
@@ -329,7 +324,7 @@ REFERENCE_DOC = "REFERENCE.md"
 # Where the environment is read. C and C++ sources in these trees (what radiance, its plugins and
 # the tools are built from), less the test and repro trees, which configure tests, not the product.
 ENV_C_TREES = ("core", "libr4d", "libhalo", "libr3d", "libquant", "libavx", "libref", "arch", "plugin",
-               "win/device", "win/os", "win/compat", "win/diag", "tools")
+               "win/device", "win/brt", "win/os", "win/compat", "win/diag", "tools")
 ENV_C_SKIP_DIRS = ("repro", "tests", "investigations", "fixtures")  # "tests" also skips radiance-ktq's vendored test harness (plugin/ktq/common/tests, RAD_TEST_*)
 ENV_TEST_TREES = ("tests", "win/tests")
 # The Windows scripts a user, an operator or a developer runs; the CMake files the build reads;
@@ -421,6 +416,9 @@ def env_reads(root):
     out = {}
     for top in ENV_C_TREES:
         for rel in _walk(root, top, C_EXT, ENV_C_SKIP_DIRS):
+            # These source trees are retained for upstream tracking only.
+            if rel.startswith(("plugin/looper/", "plugin/opencast/")):
+                continue
             text = _strip_c_comments(_read(root, rel))
             for m in ENV_CALL_RE.finditer(text):
                 if m.group(1) not in ENV_NOT_READERS:
@@ -545,7 +543,7 @@ def yaml_keys(root):
     # Radiance 2.5's declarative table (config_opts(): kOpts of opt_*("--name", ...) entries).
     m = re.search(r"kOpts\s*=\s*\{(.*?)\n\s*\};", ctext, re.S)
     if m:
-        for f in re.finditer(r"\bopt_\w+\(\s*\"-{1,2}([a-z][a-z0-9-]*)\"", m.group(1)):
+        for f in re.finditer(r"\b(?:opt_\w+\(|ConfigOpt\{)\s*\"-{1,2}([a-z][a-z0-9-]*)\"", m.group(1)):
             if f.group(1) not in replaced:
                 _add(out, "yaml", f.group(1), crel, ctext, m.start(1) + f.start(1))
     for arr in ("kTopKeys", "kModelFleetKeys"):
@@ -776,7 +774,7 @@ FILL_RE = re.compile(r"<!--\s*FILL\b")
 
 
 def check_release_placeholders(doc, numbered_lines, rep):
-    """--release (the release process's step 2, docs final; the owner, 2026-12-06): a release document
+    """--release (the release process's step 2, docs final): a release document
     may not keep a `<!-- FILL ... -->` placeholder. They are allowed while the release is prepared."""
     for n, line in numbered_lines:
         if FILL_RE.search(line):
@@ -785,7 +783,7 @@ def check_release_placeholders(doc, numbered_lines, rep):
 
 def check_release_version(root, rep):
     """--release: the version is a ship date and the release documents name it (date versions after
-    0.4.6; the owner, 2026-12-12). The rule and the places are win/tools/set-version.py's."""
+    0.4.6, since 2026-12-12). The rule and the places are win/tools/set-version.py's."""
     sv_path = os.path.join(root, "win", "tools", "set-version.py")
     if not os.path.isfile(sv_path):
         return
@@ -875,8 +873,8 @@ def main():
     if a.release:
         check_release_version(root, rep)
 
-    # The release's step-4 loads are README's recommended quants (win/tools/recommended_quants.py; the owner,
-    # 2026-12-06): every family row must name an existing profile in the shipped profile-scope and directory.
+    # The release's step-4 loads are README's recommended quants (win/tools/recommended_quants.py,
+    # since 2026-12-06): every family row must name an existing profile in the shipped profile-scope and directory.
     rq_path = os.path.join(root, "win", "tools", "recommended_quants.py")
     if os.path.isfile(rq_path):
         spec = importlib.util.spec_from_file_location("recommended_quants", rq_path)

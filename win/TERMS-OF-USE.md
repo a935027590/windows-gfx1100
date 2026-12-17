@@ -52,7 +52,7 @@ The full text of each licence is at `/terms/licenses` on this server.
 | Krea 2 Turbo (pictures) | Krea 2 Community License Agreement | Yes, below: commercial use under US$1M a year in revenue; section 4's restrictions and Krea's Acceptable Use Policy |
 | Ideogram 4.6 Dev (pictures) | Ideogram Non-Commercial Model Agreement | Yes, below: non-commercial and limited small-business use, redistribution conditions and the Acceptable Use Policy |
 | Qwen-Image 2.1 (pictures) | Qwen RESEARCH LICENSE AGREEMENT | Yes, below: non-commercial use only |
-| DeepSeek-V4.1-Flash-1017 | MIT | None |
+| DeepSeek-V4.1-Flash-1214 | MIT | None |
 | Hy4-flash | Tencent Hy License 1.0 | Yes, below: a separate licence for large Model-as-a-Service businesses; the licence and notices kept with copies |
 | ERNIE-5.5-Flash-Preview | Apache 2.0 | None |
 | GLM-5.3-Flash | MIT | None |

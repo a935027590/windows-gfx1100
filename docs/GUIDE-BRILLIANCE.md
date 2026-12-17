@@ -491,6 +491,20 @@ declared tool and requires a JSON object for its arguments. In a streamed reply 
 for the complete envelope before reporting the call, so a partial or malformed object does not
 start a tool. Without tools these tags are ordinary text.
 
+We checked streamed and non-streamed Chat Completions with Qwen3-VL-4B-Thinking (bf16, text
+only) on one Radeon AI PRO R9700. With the model's own template, both requests returned a structured
+call. Sending back the tool result produced a final text answer. This check did not cover Messages.
+Reasoning tags that span multiple tokens have only been checked in host tests.
+
+**Reading usage.** If the model goes straight from reasoning to a Hermes call and never writes
+`</think>`, `usage.completion_tokens_details.reasoning_tokens` stops before `<tool_call>`.
+The call still counts toward `completion_tokens`. If the model quotes a call inside a thought and
+then closes the thought, the example and the closing tag count as reasoning.
+
+With automatic tool choice, a reasoning maximum lets a pending Hermes call finish and the model
+end its turn. If the model resumes prose, the maximum applies again. The overall output limit
+still applies throughout.
+
 ### Claude Code with many tools: `tool_reference`, `defer_loading` and `grammar-mask-limit`
 
 Three changes for Claude Code and other clients with large MCP tool sets (GitHub issue #26):

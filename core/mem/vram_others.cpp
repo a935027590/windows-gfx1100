@@ -25,6 +25,7 @@ std::vector<VramHolders> read_vram_holders(const std::vector<std::string>& bdfs)
         for (const os::GpuHolders& g : got)
             if (!bdfs[i].empty() && g.bdf == bdfs[i] && g.known) {
                 out[i].known = true;
+                out[i].adapter = g.adapter_bytes;
                 out[i].self = std::max<int64_t>(g.self_bytes, 0);
                 for (const os::GpuProcVram& p : g.procs)
                     out[i].procs.push_back(VramHolder{ p.pid, p.name, p.bytes });
@@ -33,9 +34,18 @@ std::vector<VramHolders> read_vram_holders(const std::vector<std::string>& bdfs)
     return out;
 }
 
-int64_t vram_holders_total(const VramHolders& h) {
+int64_t vram_holders_total(const VramHolders& h, int64_t capacity) {
     int64_t t = 0;
-    for (const VramHolder& p : h.procs) t += std::max<int64_t>(p.bytes, 0);
+    for (const VramHolder& p : h.procs) {
+        if (p.bytes > INT64_MAX - t) return INT64_MAX;
+        t += std::max<int64_t>(p.bytes, 0);
+    }
+    /* The adapter counts a shared allocation once. Preserve the driver reserve and #22's
+     * display rule. A missing, zero, ambiguous or inconsistent adapter sample cannot relax it. */
+    if (h.known && h.self >= 0 && h.adapter > h.self && h.adapter <= capacity) {
+        const int64_t other = h.adapter - h.self;
+        if (t - other > kVramHiddenSlack) return other + kVramHiddenSlack;
+    }
     return t;
 }
 
@@ -63,6 +73,9 @@ std::string vram_holders_text(const VramHolders& h, size_t most) {
     }
     if (v.size() > most)
         s += fmt(", and %zu more (%s)", v.size() - most, humanb(rest).c_str());
+    if (h.adapter > 0)
+        s += fmt(" (per-process attribution may overlap; adapter total %s including this process)",
+                 humanb(h.adapter).c_str());
     return s;
 }
 
@@ -97,13 +110,14 @@ VramHeldCall vram_held_call(int64_t capacity, int64_t free, const VramHolders& h
     c.measured = std::max<int64_t>(capacity - free, 0);
     if (!h.known || capacity <= 0) return c;
     c.own = std::max<int64_t>(h.self, 0);
-    c.others = vram_holders_total(h);
+    c.others = vram_holders_total(h, capacity);
     if (c.others <= 0) {
         c.why = fmt("%s measured (this process %s per Windows' counters); no other process holds "
                     "any of it", humanb(c.measured).c_str(), humanb(c.own).c_str());
         return c;
     }
-    const int64_t gap = c.own + c.others - c.measured;
+    const int64_t gap = std::min(c.own, INT64_MAX - c.others) + c.others - c.measured;
+    const int64_t counted = std::min(c.measured, INT64_MAX - c.others) + c.others;
     const VramHolder* dwm = display_compositor(h);
     if (gap <= kVramHiddenSlack && dwm) {
         /* Under the reserve the sizes cannot tell, but a card that drives the display is #22's
@@ -112,7 +126,7 @@ VramHeldCall vram_held_call(int64_t capacity, int64_t free, const VramHolders& h
         c.why = fmt("%s counted: the card drives a display (dwm.exe holds %s of it), and a display "
                     "card's free reading leaves other processes out, so the %s they hold per "
                     "Windows' counters is counted on top of the %s it accounts for",
-                    humanb(c.measured + c.hidden).c_str(), humanb(dwm->bytes).c_str(),
+                    humanb(counted).c_str(), humanb(dwm->bytes).c_str(),
                     humanb(c.others).c_str(), humanb(c.measured).c_str());
         return c;
     }
@@ -127,13 +141,15 @@ VramHeldCall vram_held_call(int64_t capacity, int64_t free, const VramHolders& h
     c.why = fmt("%s counted: the free reading accounts for %s, but Windows' counters have this "
                 "process at %s and other processes at %s, more than that, so the reading left them "
                 "out and the %s they hold is counted on top",
-                humanb(c.measured + c.hidden).c_str(), humanb(c.measured).c_str(), humanb(c.own).c_str(),
+                humanb(counted).c_str(), humanb(c.measured).c_str(), humanb(c.own).c_str(),
                 humanb(c.others).c_str(), humanb(c.hidden).c_str());
     return c;
 }
 
-std::string vram_others_nomem_hint(const std::vector<int>& cards, const std::vector<std::string>& bdfs,
+std::string vram_others_nomem_hint(StartupStatus status, const std::vector<int>& cards,
+                                   const std::vector<std::string>& bdfs,
                                    const std::vector<VramHolders>& h) {
+    if (status.code != RAD_E_NOMEM || !status.vram_shortfall) return {};
     std::string s;
     for (size_t i = 0; i < h.size(); ++i) {
         const int64_t t = h[i].known ? vram_holders_total(h[i]) : 0;

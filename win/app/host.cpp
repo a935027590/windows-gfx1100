@@ -235,7 +235,7 @@ private:
             return 0;
         case WM_CLOSE:
             save_bounds();
-            if (background_ && loaded_ && !closing_) {
+            if (background_ && loaded_ && !closing_ && !quit_failed_) {
                 view_->visible(false);
                 ShowWindow(window_, SW_HIDE);
             } else {
@@ -539,6 +539,11 @@ private:
     void drain_failed() {
         closing_ = false;
         quit_failed_ = true;
+#ifdef D4_TEST_HOOKS
+        // The smoke fixture has no Explorer tray on its isolated desktop.
+        // Exercise a retry as if the first Quit came from the tray menu.
+        if (mode_ == L"smoke") background_ = true;
+#endif
         trace(package_, mode_, L"DRAIN_FAILED");
         activate();
         status(L"Brilliance could not finish shutting down. Close the window to retry.");

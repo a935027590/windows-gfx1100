@@ -66,6 +66,9 @@ __device__ __forceinline__ void r4d_ar_seq_take(unsigned int* __restrict__ ctrs,
   if (tid == pt) s_slot = (atomicAdd(&par[b], 1u) + 1u) & 1u;
   for (unsigned int j = b + (tid + 1u) * nb; j < nbw; j += nt * nb) atomicAdd(&par[j], 1u);
   __builtin_amdgcn_fence(__ATOMIC_RELEASE, "workgroup", "local");
+#if defined(__GFX12__)
+  asm volatile("s_wait_dscnt 0" ::: "memory");
+#endif
   __builtin_amdgcn_s_barrier();
   __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "workgroup", "local");
 }
@@ -883,7 +886,12 @@ __device__ __forceinline__ bool r4d_ar_spin_late(unsigned long long z, unsigned 
 
 // A barrier that orders LDS only.
 __device__ __forceinline__ void r4d_lds_barrier() {
+  // On gfx1201, LLVM omits s_wait_dscnt 0 for a local-only fence; emit it explicitly so LDS
+  // stores land before the workgroup barrier.
   __builtin_amdgcn_fence(__ATOMIC_RELEASE, "workgroup", "local");
+#if defined(__GFX12__)
+  asm volatile("s_wait_dscnt 0" ::: "memory");
+#endif
   __builtin_amdgcn_s_barrier();
   __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "workgroup", "local");
 }

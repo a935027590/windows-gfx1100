@@ -15,8 +15,13 @@ def main():
     except ImportError:  # BetterBench before 26.12, through BRILLIANCE_BETTERBENCH_PYTHON
         hardware_summary = None
 
+    # Verify the report API in the same isolated interpreter as the real run.
+    if sys.argv[1:] == ["--check"]:
+        return
     out = Path(sys.argv[1])
-    betterbench(sys.argv[2:])
+    result = betterbench(sys.argv[2:])
+    if type(result) is int and result:
+        raise SystemExit(result)
     results = json.loads(out.read_text(encoding="utf-8"))
     single = single_rows(results)
     prefill = prefill_rows(results)

@@ -221,13 +221,13 @@ TEST(the_reference_library_sorts_last_with_no_hierarchy) {
 #ifdef _WIN32
 TEST(windows_sdk_refusals_precede_all_metadata_and_release_the_module) {
     const struct { const char* variant; const char* reason; } cases[] = {
-        {"vanilla", "reports Radiance ABI 50 but lacks brl_plugin_sdk_v1"},
-        {"untagged", "reports Radiance ABI 50 but lacks brl_plugin_sdk_v1"},
+        {"vanilla", "reports Radiance ABI 51 but lacks brl_plugin_sdk_v1"},
+        {"untagged", "reports Radiance ABI 51 but lacks brl_plugin_sdk_v1"},
         {"magic", "invalid Brilliance SDK magic"},
         {"short", "Brilliance SDK descriptor is 12 bytes; expected 28"},
-        {"probe", "RadArchProbe is 192 bytes; expected 200"},
+        {"probe", "RadArchProbe is 192 bytes; expected 208"},
         {"batch", "RadBatch is 552 bytes; expected 568"},
-        {"padding", "fingerprint 9590ed9d8b3fea05, this engine's 1d3608c1c82e614d"}
+        {"padding", "fingerprint 9590ed9d8b3fea05, this engine's 9a22f6fcbbdfb824"}
     };
     for (const auto& fixture : cases) {
         const std::string path = kernels_dir() + "/sdk/radtest_" + fixture.variant + ".dll";
@@ -242,7 +242,7 @@ TEST(windows_sdk_refusals_precede_all_metadata_and_release_the_module) {
         const std::string error = errs(registry);
         CHECK(has(error, path));
         CHECK(has(error, fixture.reason));
-        CHECK(has(error, "need Brilliance SDK ABI 1 (Radiance 50)"));
+        CHECK(has(error, "need Brilliance SDK ABI 2 (Radiance 51)"));
         CHECK(has(error, "Rebuild with this engine's Windows SDK or remove this DLL."));
         std::vector<PluginOptionSchema> options;
         CHECK_EQ(registry.scan_options({kernels_dir() + "/sdk"}, {}, &options), RAD_E_ABI);
@@ -254,6 +254,32 @@ TEST(windows_sdk_refusals_precede_all_metadata_and_release_the_module) {
         CHECK_EQ(dlclose(spy), 0);
         CHECK(!dlopen(path.c_str(), RTLD_NOLOAD));
     }
+}
+
+/* Brilliance: a plugin's host imports are delay-loaded, so a DLL calling a host function this
+ * executable does not export loads, and would fail at its first call. The loader reads the
+ * delay-import table first and refuses it with the function named. The fixture is otherwise a valid
+ * SDK plugin, so the refusal is this check's alone: the SDK check and every metadata call come after
+ * (none is made), and the module is released. */
+TEST(windows_plugin_calling_an_unexported_host_function_is_refused_before_metadata) {
+    const std::string path = kernels_dir() + "/hostgap/radtest_hostgap.dll";
+    void* spy = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    REQUIRE(spy);
+    const auto calls = reinterpret_cast<int (*)()>(dlsym(spy, "radtest_metadata_calls"));
+    REQUIRE(calls);
+    Registry registry;
+    CHECK_EQ(registry.load_plugin(path, 0), RAD_E_ABI);
+    CHECK(registry.plugins().empty());
+    CHECK(registry.rows().empty());
+    const std::string error = errs(registry);
+    CHECK(has(error, path));
+    CHECK(has(error, "calls host functions this executable does not export "
+                     "(brl_radtest_absent_host_export) -- refused"));
+    CHECK(has(error, "brl_win_host_exports"));
+    CHECK(!has(error, "Brilliance SDK"));
+    CHECK_EQ(calls(), 0);
+    CHECK_EQ(dlclose(spy), 0);
+    CHECK(!dlopen(path.c_str(), RTLD_NOLOAD));
 }
 
 TEST(a_bad_first_home_shadows_the_good_copy_and_startup_can_retry) {
@@ -1069,7 +1095,7 @@ TEST(libr4d_resolves_the_all_reduce_by_message_size) {
     /* At `overlap` 1 (an all-reduce beside compute) the four-rank two-shot band takes the lane
      * rows, exact and lossy. Three and eight ranks have no lane row and keep the plain two-shot.
      * Brilliance: the four-rank exact one-shot has a lane row too, ar_oneshot_4rank_exact_lane
-     * (aa80bd59, the Hy4-flash port): the same entry point and arithmetic as the wide row, with the
+     * (from the Hy4-flash port): the same entry point and arithmetic as the wide row, with the
      * narrow launch (tArLane), at priority R4D_PRIO_AR_ONESHOT + 1 so it wins at `overlap` 1 as the
      * two-rank lane pair does. Upstream has no such row, so its expectation here kept the wide row. */
     auto lane = [&](int world, int exact) {

@@ -166,7 +166,7 @@ class DashboardTests(unittest.TestCase):
                                              goose="missing-goose-acp.exe", model_dir=[]))
         self.addCleanup(self.app.chat.shutdown)
         self.launched = []
-        patcher = patch.object(Dashboard, "launch", lambda app, args, log, download=None: self.launched.append(args))
+        patcher = patch.object(Dashboard, "launch", lambda app, args, log, download=None, first_start=None, generation=None: self.launched.append(args))
         patcher.start()
         self.addCleanup(patcher.stop)
         self.app.model_scan.catalog = lambda: [{"name": FILE, "path": str(self.model), "bytes": 68}]

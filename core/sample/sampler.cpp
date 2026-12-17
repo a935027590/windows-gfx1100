@@ -698,6 +698,9 @@ int Sampler::begin_request(uint64_t req_id, const SamplingParams& sp, std::strin
 
     st.think.start(sp.reasoning);
     st.gate = st.grammar && sp.grammar_lazy && sp.grammar_after_reasoning && sp.reasoning.countable();
+    if (st.gate && sp.thinking_budget >= 0)
+        for (const auto& trigger : sp.grammar_triggers)
+            if (trigger.value == "<tool_call>") st.hermes = true;
     st.span = sp.reasoning;
     st.gthink.start(sp.reasoning);
     seqs_[req_id] = std::move(st);
@@ -711,6 +714,38 @@ std::vector<uint64_t> Sampler::take_failed() {
     std::vector<uint64_t> v;
     v.swap(failed_);
     return v;
+}
+
+/* Do not inject a reasoning close into a possible call. Even immediately after the envelope
+ * it would turn the call into a quotation: allow end-of-turn, whitespace or another call.
+ * Prose resumes the budget. This does not arm the grammar or decide whether the call is valid. */
+void Sampler::ThinkingBudget::advance(const ReasoningSpan& span, int32_t token,
+                                      const VocabView* hermes) {
+    push(span, token);
+    if (!hermes || !inside()) return;
+    for (char c : hermes->token_piece(token)) {
+        if (phase == Open || (phase == After && matched == 0)) {
+            if (c == ' ' || c == '\n' || c == '\r' || c == '\t') continue;
+            if (phase == Open) phase = c == '{' ? Object : Prose;
+        }
+        if (phase == Object) {
+            if (quoted) {
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"') quoted = false;
+                continue;
+            }
+            if (c == '"') { quoted = true; matched = 0; continue; }
+        }
+        /* Neither tag contains a second '<', so a mismatch can restart only there. */
+        const char* tag = phase == Object ? "</tool_call>" : "<tool_call>";
+        matched = c == tag[matched] ? matched + 1 : c == '<' ? 1 : 0;
+        if (phase == After && matched == 0) phase = Prose;
+        if (!tag[matched]) {
+            phase = phase == Object ? After : Open;
+            matched = 0;
+        }
+    }
 }
 
 /* Whether `token`, read after `c`, is reasoning a gated lazy grammar does not see: inside the
@@ -877,17 +912,19 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
          * judged by the committed reply plus drafts 0..k-1. */
         const bool bounded = st && (sp.thinking_min_tokens > 0 || sp.thinking_budget >= 0) &&
                              sp.reasoning.countable();
-        ReasoningCount think;
+        ThinkingBudget think;
+        const VocabView* hermes = st && st->hermes ? vocab_ : nullptr;
         if (bounded) {
             if (st->think_seen > (size_t)n_out) {
+                st->think = {};
                 st->think.start(sp.reasoning);
                 st->think_seen = 0;
             }
             for (; st->think_seen < (size_t)n_out; ++st->think_seen)
-                st->think.push(sp.reasoning, r->output[st->think_seen]);
+                st->think.advance(sp.reasoning, r->output[st->think_seen], hermes);
             think = st->think;
         }
-        const ReasoningCount think0 = think;
+        const ThinkingBudget think0 = think;
         /* --draft-verify block: the chain rows bound from round 1 on, consecutively, are one block
          * (abi/rad_spechub.h); each carries the block's length in `blk` so the verify's round-1
          * row decides them together. */
@@ -930,9 +967,9 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
             }
             if (bounded && tpar) {
                 think = think0;
-                for (int32_t t = 0; t < dk; ++t) think.push(sp.reasoning, anc[t]);
+                for (int32_t t = 0; t < dk; ++t) think.advance(sp.reasoning, anc[t], hermes);
             } else if (bounded && k > 0) {
-                think.push(sp.reasoning, r->draft[k - 1]);
+                think.advance(sp.reasoning, r->draft[k - 1], hermes);
             }
             const int64_t row = n_seq_++;
             /* The traversal verify's tree: this row's parent row in the step (-1 for the
@@ -1234,7 +1271,7 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
                         if (pos == 0) suppress_ids(p, row, span.close_first_alt, span.close_first_alt_n);
                     }
                 } else if (sp.thinking_budget >= 0 && think.body >= sp.thinking_budget &&
-                           defer_still_thinking) {
+                           defer_still_thinking && think.phase == ThinkingBudget::Prose) {
                     const int32_t next = last && pos > 0 && span.close_last_alt_n
                                              ? span.close_last_alt[0] : span.effective_close_tok(pos);
                     force_close(p, row, next);

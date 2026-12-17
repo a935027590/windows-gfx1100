@@ -2411,6 +2411,77 @@ TEST(a_lazy_grammar_waits_for_the_reasoning_block_to_close) {
     CHECK(masked(true, { 0 }, { 5, 1 }) == (M{ false, false, true }));
 }
 
+TEST(a_thinking_maximum_does_not_interrupt_a_pending_lazy_hermes_call) {
+    SimpleVocab v;
+    const int prose = v.add("note"), open = v.add("<tool_call>"), close = v.add("</tool_call>");
+    const int body = v.add(R"({"name":"read","arguments":{"text":"\"</tool_call>)");
+    const int rest = v.add(R"(still quoted"}})");
+    const int space = v.add("\n"), end = v.add("<end>", true), think = v.add("</think>");
+    const int first = v.add("<tool_"), last = v.add("call>");
+    HostChain ch(v.n_tokens(), 1, 4, &v);
+    NEED_CHAIN(ch)
+    SamplingParams sp = greedy_params();
+    sp.reasoning.close = think;
+    sp.reasoning.starts_open = true;
+    sp.thinking_budget = 2;
+    sp.grammar = R"(root ::= "<tool_call>" [^<]* "</tool_call>")";
+    sp.grammar_lazy = sp.grammar_after_reasoning = true;
+    sp.grammar_triggers = { { 1, "<tool_call>" } };
+    Request r = make_req(1, { prose }, sp);
+    std::string err;
+    REQUIRE_EQ(ch.s.begin_request(r.id, sp, &err), RAD_OK);
+    auto commit = [&](int token) {
+        CHECK_OK(ch.s.accept_token(r.id, token));
+        r.output.push_back(token);
+    };
+    auto sample = [&](int preferred, int expected) {
+        std::vector<float> logits((size_t)v.n_tokens(), -5.0f);
+        logits[preferred] = 10.0f;
+        std::vector<int32_t> tok;
+        CHECK_OK(ch.step({ &r }, logits, &tok));
+        REQUIRE_EQ(tok.size(), 1u);
+        CHECK_EQ(tok[0], expected);
+    };
+    commit(prose);
+    /* A tree must protect the call branch only. A rejected draft must not affect the next row. */
+    const int32_t draft[] = { open, body, prose };
+    const int32_t parent[] = { 0, 1, 0 };
+    r.draft = draft;
+    r.draft_parent = parent;
+    r.n_draft = 3;
+    CHECK_OK(ch.s.build_step({ &r }));
+    int64_t n = 0;
+    const auto* rows = ch.s.staged_params(&n);
+    REQUIRE_EQ(n, 4);
+    CHECK(!(rows[1].flags & RAD_SP_MASK));
+    CHECK(!(rows[2].flags & RAD_SP_MASK));
+    CHECK(rows[3].flags & RAD_SP_MASK);
+    r.draft = r.draft_parent = nullptr;
+    r.n_draft = 0;
+    commit(open);
+    sample(body, body);
+    commit(body);
+    sample(rest, rest);  /* a literal closing tag inside a JSON string */
+    commit(rest);
+    sample(close, close);
+    commit(close);
+    sample(end, end);    /* forcing </think> here would quote the entire call */
+    commit(space);
+    sample(end, end);
+    commit(prose);
+    sample(prose, think);
+    ch.s.end_request(r.id);
+
+    r = make_req(2, { prose }, sp);
+    REQUIRE_EQ(ch.s.begin_request(r.id, sp, &err), RAD_OK);
+    commit(first);
+    commit(last);
+    sample(body, body);
+    commit(prose);       /* a bare opener followed by ordinary text */
+    sample(prose, think);
+    ch.s.end_request(r.id);
+}
+
 /* A grammar keeps the last word. The close is forced only where the grammar admits it; elsewhere
  * the row follows the grammar, and the budget waits for a position the grammar allows. */
 TEST(a_thinking_budget_forces_the_close_only_where_the_grammar_admits_it) {

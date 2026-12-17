@@ -84,7 +84,11 @@ class DensityBrowserTests(unittest.TestCase):
     """The checkout's own catalog on a four-card PC, at desktop width and 390 px."""
 
     def test_density_in_browser(self):
-        sys.modules.pop("dashboard", None)
+        previous = sys.modules.pop("dashboard", None)
+        if previous is not None:
+            self.addCleanup(sys.modules.__setitem__, "dashboard", previous)
+        else:
+            self.addCleanup(sys.modules.pop, "dashboard", None)
         from dashboard import Dashboard, Server
         scratch = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(scratch.cleanup)
@@ -115,7 +119,9 @@ class DensityBrowserTests(unittest.TestCase):
         print(call.stderr, file=sys.stderr)
         self.assertEqual(call.returncode, 0, call.stdout + call.stderr)
         report = json.loads(call.stdout.strip().splitlines()[-1])
-        self.assertEqual(len(report["results"]), 7, report)
+        self.assertIn("local-preset", report["results"])
+        self.assertIn("benchmark-patches", report["results"])
+        self.assertEqual(len(report["results"]), 9, report)
         # Nothing was downloaded or started by the server.
         self.assertEqual(app.stage, "idle")
         self.assertFalse((root / "store").exists())

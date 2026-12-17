@@ -17,6 +17,20 @@ PS_SCRIPT = re.compile(r"^\S+\.ps1 : ")
 # The rest of a PowerShell error record after its message: the caret lines and the category lines.
 WRAPPED_TAIL = re.compile(r"^(?:\+ |\+$|~+$|CategoryInfo|FullyQualifiedErrorId|[A-Za-z]+Id\s*:)")
 
+# The planner prints unit rows underneath DID NOT FIT without an E prefix.
+POOL_FULL = re.compile(r"the host pool is full and no --weights-disk-tier was given", re.I)
+
+
+def pool_refusal(lines):
+    failed = False
+    for line in lines:
+        if line.strip() == "DID NOT FIT":
+            failed = True
+        elif failed and POOL_FULL.search(line) and re.match(r"^\s*\d+ x ", line):
+            return line.strip()
+    return None
+
+
 # (key, pattern, what happened, what to do next)
 CAUSES = (
     ("port", re.compile(r"port is already in use|cannot bind [^\s:]+:\d+|only one usage of each socket address|"
@@ -51,7 +65,11 @@ CAUSES = (
                                 r"no such file", re.I),
      "A model file is missing or can't be opened.",
      "Download the model again from its review, or choose the file under Choose a different model file."),
-    ("host-ram", re.compile(r"pinned host memory|needs the host memory it pins|"
+    ("host-pool", POOL_FULL,
+     "The model weights exceed the GPU and host pool capacity. Disk offload is disabled.",
+     "Choose a smaller model or a profile that allows disk offload."),
+    ("host-ram", re.compile(r"needs more system memory|host memory check \[host-floor\]|"
+                            r"pinned host memory|needs the host memory it pins|"
                             r"not enough (?:system |host )?(?:RAM|memory to pin)|host memory .*(?:short|not enough)", re.I),
      "This PC doesn't have enough free system RAM for this model.",
      "Close other programs and try again, or choose a smaller model."),
@@ -88,6 +106,9 @@ def explain(log_text, limit=400):
             k -= 1
         if k < n - 1:
             errors.append(" ".join(lines[k:n]))
+    pool = pool_refusal(lines)
+    if pool:
+        errors.append(pool)
     for key, pattern, summary, step in CAUSES:
         for line in reversed(errors):
             match = pattern.search(line)

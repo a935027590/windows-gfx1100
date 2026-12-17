@@ -1280,6 +1280,9 @@ struct Request {
 
     std::string          finish_reason;
     void*                sink = nullptr;      /* the server's per-request stream sink */
+    /* Positive provenance from the single-choice OpenAI completions parser only.
+     * An unlabelled prompt (even with no known history boundary) could be chat. */
+    bool                 independent_completion = false;
 };
 
 /* ================================================================== engine config */
@@ -1458,6 +1461,14 @@ struct Config {
     /* Brilliance: --plan-only: plan placement and run the host admission, print both, and stop
      * before any pool is allocated or weight read (Engine::plan). */
     bool    plan_only = false;
+#if defined(_WIN32)
+    /* Brilliance (BRT W2 T3), private: the PCI bus `radiance --estimate-gpu-memory BUS` named, set
+     * only by main.cpp beside plan_only; -1 otherwise. Not an option: no flag, YAML key or
+     * environment variable sets it. It names the plan report's command and the selected card;
+     * nothing else reads it. */
+    int     plan_estimate_bus = -1;
+    std::string plan_profile_label;  /* estimate only, file name without its directory */
+#endif
 
     /* Copyless-resident experts: every movable expert keeps a host copy (a pool slot) for life,
      * seeded from the slab at load if resident, so a demotion is a copyless drop -- no D2H. The
@@ -1501,18 +1512,17 @@ struct Config {
     int64_t embedding_host_mib = 0;
     /* --vision-tower-placement: where encoder towers live. A tower is every weight declared
      * RAD_ACCESS_PER_REQUEST (the vision tower, and an audio encoder where present). Vram, the
-     * default, keeps it on the card. Ram pins it in its own host memory, `tower_host_mib` per rank
-     * on top of host_pool_mib like the embedding; the encoder reads it over the link once per
-     * image, and its VRAM goes to the KV cache. */
+     * default, keeps it on the card. Ram pins it in host memory outside every pool, once a process
+     * for every rank and model that holds the same (mem/tower_share.h); the encoder reads it over
+     * the link once per image, and its VRAM goes to the KV cache. */
     TablePlacement tower_placement = TablePlacement::Vram;
     /* Brilliance: whether the operator named --vision-tower-placement. Left to its default, the
      * towers go to host memory when the card cannot hold them beside a KV pool
      * (Engine::resolve_table_placement); named, the placement is kept as given. */
     bool           tower_placement_given = false;
     TablePlacement tower_resolved  = TablePlacement::Vram;
-    int64_t        tower_host_mib  = 0;
-    /* The pinned host pool one rank allocates: --host-pool-mib and the tables placed beside it. */
-    int64_t host_pool_total_mib() const { return host_pool_mib + embedding_host_mib + tower_host_mib; }
+    /* The pinned host pool one rank allocates: --host-pool-mib and the table placed beside it. */
+    int64_t host_pool_total_mib() const { return host_pool_mib + embedding_host_mib; }
     bool    deterministic = false;
     /* Brilliance: --prefill-stage auto|on. auto (false) keeps the prefill stager to a dynamic plan,
      * where the arena's top is lent to the expert slab between prompts. on (true) also sizes the
@@ -1987,6 +1997,10 @@ struct Config {
      * key -> JSON text (a string arrives still quoted, as the template context wants it). A key
      * the request's own chat_template_kwargs names is the request's. */
     std::map<std::string, std::string> chat_template_kwargs;
+    /* --keep-token, repeatable: control tokens a chat reply keeps as text instead of dropping
+     * them (HuggingFace's skip_special_tokens=False for just these). For a model whose output
+     * format is built from control tokens, e.g. Unlimited-OCR's <td>/<tr> table cells. */
+    std::vector<std::string> keep_tokens;
     /* --reasoning-format auto|none: `auto` returns a reasoning block as reasoning_content, `none`
      * leaves it inline in content for a client that reads it there. */
     std::string reasoning_format = "auto";
@@ -2043,6 +2057,10 @@ struct Config {
      * `prompt_text` file of `<name>|<transcript>` lines. A request's `voice` naming one clips the
      * voice from it (server/audio_gen.cpp). Empty: none. */
     std::string voice_dir;
+    /* --aligner: the fleet model that aligns this speech model's audio with its input
+     * (RadAudioFormat::align_prompt), asked through the Front when a request sets
+     * `timestamp_granularities` (server/audio_gen.cpp). Empty: such a request is refused. */
+    std::string aligner;
 
     bool    debug_graph = false;
     bool    debug_selection = false;
@@ -2115,6 +2133,7 @@ struct ConfigFlag {
     const char* name;
     const char* arg;
     const char* help;
+    const char* alias = nullptr;
 };
 /* The table in order; *n is its length. */
 const ConfigFlag* config_flags(size_t* n);

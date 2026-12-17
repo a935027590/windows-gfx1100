@@ -699,8 +699,8 @@ void Engine::depth_step_note(const RadBatch* b, const StepOut& so) {
     if (depth_log_) depth_log_step(b, so);
     if (depth_online_on_ && (++depth_note_n_ & 63u) == 0) {
         draft_depth_online_refresh(&depth_cfg_, &depth_online_);
-        /* the running tables only at debug level; shutdown logs the final ones at info (the owner,
-         * 2026-11-22: "make it print less. I don't want random noisy output") */
+        /* the running tables only at debug level; shutdown logs the final ones at info (since
+         * 2026-11-22, to keep the log quiet) */
         if ((depth_note_n_ & 32767u) == 0 && (int)::rad::Log::Debug <= (int)::rad::log_level())
             depth_load_log("running");
         if (depth_log_) {

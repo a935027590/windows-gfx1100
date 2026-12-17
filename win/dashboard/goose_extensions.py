@@ -20,7 +20,7 @@ CATALOG = {
 }
 PREFIX = "_goose/unstable/"
 # A Sandbox chat's mode: Chat (the default for new chats) is a plain chat with Goose's four default extensions
-# left out (the owner, 2026-12-13); Agent keeps Goose's configured extensions. Recipes and schedules keep their
+# left out (since 2026-12-13); Agent keeps Goose's configured extensions. Recipes and schedules keep their
 # own extension settings. On MiniCPM5-2B the first turn is 5,932 prompt tokens without them, 8,360 with them.
 CHAT_MODE = "chat"
 AGENT_MODE = "agent"
@@ -356,26 +356,43 @@ class GooseExtensions:
 
     def session_entries(self, acp, session_id, timeout=12):
         response = self.request(acp, "session/extensions/list", {"sessionId": session_id}, timeout)
-        return {row["key"]: row for entry in sequence(response.get("extensions")) if isinstance(entry, dict)
-                if (row := display_extension(entry, key_field="extensionKey")) is not None}
+        entries = response.get("extensions")
+        if not isinstance(entries, list):
+            raise GooseError("Goose did not return a live extension inventory.")
+        live = {}
+        for entry in entries:
+            row = display_extension(mapping(entry), key_field="extensionKey")
+            if not row or not row["key"] or row["key"] in live:
+                raise GooseError("Goose returned an incomplete live extension inventory.")
+            live[row["key"]] = row
+        return live
+
+    def after_failure(self, acp, session_id, message):
+        try:
+            return self.session_entries(acp, session_id, 5), message
+        except GooseError:
+            return {}, message + " The live extension list is unknown."
 
     def drop(self, acp, session_id, keys, live, restore=None):
         """Remove extensions from a session (Chat mode) and return the verified live set.
 
         `restore`, when given, collects each removed extension's setup so a switch to Agent can add it back."""
         try:
-            if restore is not None:
+            removing = set(keys).intersection(live)
+            if restore is not None and removing:
                 listed = self.request(acp, "session/extensions/list", {"sessionId": session_id}, 5)
-                for entry in sequence(listed.get("extensions")):
-                    if (isinstance(entry, dict) and entry.get("extensionKey") in keys and entry["extensionKey"] in live
-                            and isinstance(entry.get("extension"), dict)):
-                        restore[entry["extensionKey"]] = entry["extension"]
+                setups = {entry["extensionKey"]: entry["extension"] for entry in sequence(listed.get("extensions"))
+                          if isinstance(entry, dict) and entry.get("extensionKey") in keys
+                          and isinstance(entry.get("extension"), dict)}
+                if setups.keys() != removing:
+                    raise GooseError("The default extensions changed before removal.")
+                restore.update(setups)
             for key in keys:
                 if key in live:
                     self.request(acp, "session/extensions/remove", {"sessionId": session_id, "extensionKey": key})
             live = self.session_entries(acp, session_id, 5)
         except GooseError:
-            return live, "Goose could not turn off the tools for this Chat-mode chat. Open Extensions to remove them."
+            return self.after_failure(acp, session_id, "Goose could not turn off the tools for this Chat-mode chat.")
         if any(key in live for key in keys):
             return live, "Goose kept some tools in this Chat-mode chat. Open Extensions to remove them."
         return live, ""
@@ -385,6 +402,7 @@ class GooseExtensions:
 
         Each comes back with the setup Chat mode removed (`saved`). Otherwise Goose's saved entry is used if it
         is enabled, and a default extension with no saved entry is Goose's built-in platform extension."""
+        required = {key for key in keys if key in live}
         wanted = []
         for key in keys:
             if key in live:
@@ -392,6 +410,7 @@ class GooseExtensions:
             entry = installed.get(key)
             wire = saved.get(key) or (entry["extension"] if entry else {"type": "platform", "name": key})
             if key in saved or not entry or entry.get("enabled") is True:
+                required.add(key)
                 wanted.append((key, wire))
         try:
             for key, wire in wanted:
@@ -400,8 +419,8 @@ class GooseExtensions:
                 self.request(acp, "session/extensions/add", {"sessionId": session_id, "extension": wire}, timeout + 5)
             live = self.session_entries(acp, session_id, 5)
         except GooseError:
-            return live, "Goose could not turn the tools back on for this chat. Open Extensions to add them."
-        if any(key not in live for key, _ in wanted):
+            return self.after_failure(acp, session_id, "Goose could not turn the tools back on for this chat.")
+        if any(key not in live for key in required):
             return live, "Goose did not turn all the tools back on for this chat. Open Extensions to add them."
         return live, ""
 

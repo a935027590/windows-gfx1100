@@ -1,7 +1,15 @@
 # Radiance-Looper
 
+## Current Windows intake, 2026-12-16
+
+Source revision `51df99a0`. Disabled for Windows. The adapter profiles are retained under plugin/looper/profiles. Machine-specific variants stay internal. The build and package omit the shadow architecture, loopk and the profiles.
+
+The current Windows SDK uses epoch 2 and Radiance ABI 51.
+
+## Prior port notes
+
 The source pin below describes upstream, not DLL compatibility. Rebuild Windows plugins with
-the matching [Brilliance SDK ABI 1](../../win/PLUGINS.md) on Radiance ABI 50.
+the matching [Brilliance SDK ABI 2](../../win/PLUGINS.md) on Radiance ABI 51.
 
 - Upstream: adamczhang/Radiance-Looper, https://github.com/adamczhang/Radiance-Looper (Apache-2.0, a
   fork of radiance). Modes: alesha-pro's recurrent two-pass adapter on Qwen3.8-Flash-Next
@@ -38,6 +46,9 @@ shared blocks still need `rad_loop_hook.h` for the stock expansions of their inl
 Brilliance's own: `CMakeLists.txt` (this folder), this file, the two stock seams, the private
 `looper_impl.inc.h`, and the tests `loop_fingerprint.py` (the Windows port of
 upstream's `loop_fingerprint.sh`), `loop_stock_source.py` and `loop_stock_home.py`.
+Also Brilliance's: `arch/qwen4exp_fp8/loop/tests/ref/`, the numpy reference that writes
+`loop_module_test`'s goldens (upstream ships neither the goldens nor their generator; `ref/README.md`
+has the provenance).
 Not taken: upstream's `tests/arch_test_stream_stubs.cpp` and `loop_fingerprint.sh`.
 
 ## Changes from upstream, one line each
@@ -67,6 +78,9 @@ Taken unchanged at the port: `loopk/` (all six files), `loop_adapter.cpp`, `loop
   only, both tests use unbuffered stdout: the UCRT rejects a zero-sized line buffer at startup.
 - loop_qwen4exp.inc.h: the missing-kernel message names `kernels\loopk.dll` of the looper home.
 - The `RADIANCE_DRAFTER=mtp` benchmark switch is left out.
+- tests/loop_tests.cmake: the fixture `loop_module_golden` writes the goldens into the build tree
+  from tests/ref/ when LOOP_TEST_ADAPTER is set and LOOP_TEST_GOLDEN is not, so loop_module_test
+  runs instead of skipping.
 - tests/loop_tests.cmake: Brilliance's test registration (the three stock tests above, the Windows
   fingerprint script); tests/loop_graph_test.cpp: the refusal above and the `looper-mode: off`
   declare on the kit's own meta.

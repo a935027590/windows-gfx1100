@@ -99,7 +99,11 @@ Local Models.
    (**Scan cancelled · last catalog shown**). The scan skips junctions, other reparse
    points, system folders and common application caches. It reads filenames, file sizes and
    the four-byte `.rad` signature. **Local files** shows the scan catalog, with each file's size and
-   the model it loads with; point at a row to see its path. Files that disappear drop out of the list.
+   its matching profile. Point at a row to see its path. Files that disappear drop out of the list.
+   For a file with no match, open its row and choose a preset for the same family and size.
+   Similar filenames are suggestions. Desktop checks for conflicting architecture IDs when
+   both headers are available. Check companion files and the GPU count before clicking **Load**.
+   Choosing a preset leaves the selected file in place and does not start a server.
 3. Choose a profile in the displayed results. The pane on the right reads, top to bottom: the model's
    name, one line with its GPU count, size and where the file is, the **Load** button (**Switch** while
    another model runs; point at it for the profile it loads), then
@@ -109,7 +113,9 @@ Local Models.
    as archived, Local Models and Discover show a local-copy notice instead of offering a download.
    **Load** still works with a detected file or one you choose. For other missing models, **Review download…** lists files, revisions, known sizes,
    the destination and available space. When the model is here but a file of its own is not (its chat template,
-   drafter, weight sidecar or Looper adapter), the review lists those files alone. The combined size appears when every source reports
+   drafter or weight sidecar), the review lists those files alone. Changing the destination
+   refreshes the file list. Check it again before confirming. Desktop remembers a successful
+   custom destination for that profile so subsequent launches can find the companions offline. The combined size appears when every source reports
    its size, with the download time at 100 Mbit/s and 1 Gbit/s (a 76 GiB model takes about 1.8 h at
    100 Mbit/s). Built-in model downloads use a fixed commit, including the MiniCPM5 first test. The desktop
    app downloads into `user/models/` inside
@@ -133,13 +139,15 @@ Local Models.
    `tools\serve-pipe.ps1`, so Desktop doesn't load them. Selecting one shows its command in place of
    the load controls, with this PC's first and last GPU pairs and the model file when it is here
    (placeholders otherwise), and **Copy command**. Run it in PowerShell from the Brilliance folder.
-5. To check memory before loading, select a built-in one-GPU profile with its detected local model
-   file and choose one discrete GPU explicitly by PCI bus. With the running model stopped, click
+5. To check memory before loading, select a built-in one-GPU profile with its detected model
+   or a file selected from **Local files**. Choose one discrete GPU explicitly by PCI bus. With the running model stopped, click
    **Estimate GPU memory**. **Planned GPU memory** shows the weights pool and KV cache budgets
    for that bus, context and parallel request count. Expand it for arena and scratch space, staging,
    and expert prefetch budgets. The planner checks current GPU availability before the model loads
    or an API listener starts. The figures exclude memory already in use and driver overhead.
-   Estimate again after changing the load settings.
+   Estimate again after changing the load settings. A host RAM refusal can occur even with free
+   GPU memory. Planning includes a host allowance for startup. Check the reported refusal and
+   the estimate folder's `plan.stderr.log` and `launcher.log` for the failing step.
 6. **Running model** shows the running profile and port alongside the profile you are
    browsing. It reports actual placement and model-held GPU memory when available. The size
    beside the detected path is the file's size on disk. **Held by model** reports what the engine
@@ -152,11 +160,13 @@ Local Models.
    GPU allocation and other launch errors can still occur after the switch starts.
    While a model loads, **Running model** shows what the engine is doing (preparing, reading the
    model file, starting), how much of the file it has read and how long the load has taken. A large model
-   takes a few minutes. The first start after installing or updating Brilliance can take about two
-   minutes before the engine reports anything, while Windows security checks the new files; it happens
-   once per version, and **Running model** says so after 30 s. If a load fails, the message names the
-   cause in plain words when the log shows a known one (a Brilliance folder whose path contains `!` or
-   `%`, another program on the port, the API key, a missing architecture plugin, a missing file, not
+   takes a few minutes. The first start after unpacking or updating Brilliance can take two to three
+   minutes on a busy machine before the engine reports anything, while Windows Security checks the new
+   files; it happens once per version, and later starts take seconds. When the engine log has shown
+   nothing new for 20 s, **Running model** says "Windows Security is checking the new files. This
+   happens once after unpacking and can take a few minutes." A start from `serve.ps1` in a console
+   prints the same line. If a load fails, the message names the cause in plain words when the log
+   shows a known one (a Brilliance folder whose path contains `!` or `%`, another program on the port, the API key, a missing architecture plugin, a missing file, not
    enough system RAM or GPU memory) and says what to try next. Otherwise it points to the log. A refused
    API key reference clears as soon as you change the key field or the **Enable local API** box.
    Open **Startup log** to see the engine's launch output. **Stop …** drains the named server.
@@ -447,6 +457,10 @@ it. Providers that require a browser sign-in cannot run unattended. The packaged
 a stand-in for keyed schedule execution. Live keyed execution with Windows Credential Manager
 remains unverified.
 
+You can create your first recipe from **New schedule**. Pause a schedule to prevent
+future starts. The bundled scheduler cannot stop a single occurrence by its run ID,
+so Desktop disables individual cancellation there. Pausing leaves a running task alone.
+
 Turn on **Keep running** to let schedules continue after closing the window to the notification
 area. **Quit Brilliance Desktop** stops scheduling and asks active jobs to cancel. Reopening restores
 approved definitions and preserves pauses. The Schedules pane shows when scheduling is unavailable,
@@ -454,11 +468,22 @@ including browser-only mode or a missing verified Goose server.
 
 ## Run BetterBench
 
-Open **BetterBench**, choose a **Model** and a **Preset**, select the phases to run and choose
+Open **BetterBench**, choose a **Model profile** and a **Preset**, select the phases to run and choose
 **Run benchmark**. **Quick** uses BetterBench's smoke preset. **Options** lets you pick a different
 model file and override the GPU buses, context size and parallel requests; it opens by itself when
 the model has no local copy. Stop the running model first. **Go to running model** opens its
 controls without stopping it. The run starts and stops its own engine instance.
+
+Profiles in `user/profiles` appear under **Model profile** with **Custom** and their
+filename stem. BetterBench lists single-model profiles and excludes pipelines.
+A system RAM refusal means the host cannot reserve enough memory for the load.
+A full host pool with disk offload disabled means the remaining weights have
+nowhere to go. Choose a smaller model or a profile with disk offload.
+
+BetterBench uses the profile's model patch by default. You can choose **Auto** to
+detect a compatible patch, select one by name or choose **Off**. When several
+patches match, choose one before starting the run. Some models require a patch to
+load. A pending benchmark blocks another launch until Desktop can confirm its state.
 
 The ZIP includes BetterBench 26.12.1.1 and its runtime dependencies. For a source
 checkout or a custom setup, `BRILLIANCE_BETTERBENCH_PYTHON` can point to a
@@ -473,7 +498,9 @@ detail. Without this variable, the dashboard launches BetterBench directly.
 
 Select a completed run to view decode, prefill or concurrency results. The
 original BetterBench HTML report and results JSON are available from the run.
-Runs and results stay in `user/dashboard/benchmarks/`.
+Runs and results stay in `user/dashboard/benchmarks/`. If a run fails, open its folder.
+Check `betterbench.log` for runtime and measurement errors, or the launcher and server logs
+under `engine/` for a model that failed to load. A completed run requires a results summary.
 
 ## Update Brilliance
 

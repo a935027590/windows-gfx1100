@@ -208,6 +208,36 @@ TEST(oai_seeds_sampling_from_the_deployment_default) {
     CHECK_NEAR(r3.sp.top_p, 0.95f, 1e-6);
 }
 
+TEST(independent_completion_requires_positive_http_evidence) {
+    Fixture f;
+    auto parse_independent_input = [&](const std::string& body, bool native = false) {
+        auto lim = f.limits();
+        lim.supports_logprobs = true;
+        OaiRequest parsed;
+        ApiError err;
+        CHECK_OK(parse_completion_request(body, f.odeps(), lim, &parsed, &err, native));
+        return parsed;
+    };
+    const auto r = parse_independent_input(
+        R"({"prompt":[41,42],"temperature":0,"logprobs":5,"return_token_ids":true,"seed":9})");
+    CHECK(r.independent_completion() && r.want_logprobs && r.return_tokens);
+    CHECK_EQ(r.sp.n_probs, 5);
+    auto chat = r;
+    chat.endpoint = Endpoint::Chat;
+    CHECK(!chat.independent_completion());
+    CHECK(!parse_independent_input(R"({"prompt":"x","temperature":0})", true).independent_completion());
+    CHECK(!parse_independent_input(R"({"prompt":["x","y"],"temperature":0})").independent_completion());
+    CHECK(!parse_independent_input(R"({"prompt":"x","temperature":1})").independent_completion());
+    for (const char* extra : { R"("session_id":"")", R"("session_id":"chat")", R"("n":2)",
+                               R"("metadata":{})", R"("previous_response_id":"abc")",
+                               R"("prompt_cache_key":"abc")", R"("id_slot":2)", R"("echo":true)",
+                               R"("logit_bias":{})", R"("continue_final_message":true)" }) {
+        const auto q = parse_independent_input(std::string(R"({"prompt":"x","temperature":0,)") +
+                                               extra + "}");
+        CHECK(!q.independent_completion());
+    }
+}
+
 TEST(oai_parses_a_completion_prompt_in_every_shape) {
     Fixture f;
     OaiLimits lim = f.limits();
@@ -2133,6 +2163,89 @@ TEST(usage_reports_the_reasoning_tokens_inside_completion_tokens) {
     }
 }
 
+/* The real Hermes parser defers a possible call until the block closes or the turn ends.
+ * FakeTokenizer emits one token per byte, including every byte of a split marker. */
+TEST(hermes_usage_follows_the_final_call_boundary_in_both_response_modes) {
+    const json tools = json::parse(R"([{"type":"function","function":{"name":"read",
+        "parameters":{"type":"object","properties":{}}}}])");
+    ChatFormat fmt;
+    fmt.reasoning_open = "<think>";
+    fmt.reasoning_close = "</think>";
+    fmt.args_form = ChatArgs::Object;
+    fmt.name_prefix = "<tool_call>";
+    fmt.call_end = "</tool_call>";
+    fmt.object_args_key = "arguments";
+    fmt.triggers = fmt.reasoning_breaks = { fmt.name_prefix };
+    std::shared_ptr<const ReplyFormat> format;
+    std::string why;
+    REQUIRE_EQ(ReplyFormat::compile(fmt, &format, &why), RAD_OK);
+    const std::string call = R"(<tool_call>{"name":"read","arguments":{}}</tool_call>)";
+    const std::string quoted = "example " + call + " done";
+    const std::string bad = "<tool_call>{}</tool_call>";
+    const std::string partial = call.substr(0, call.size() - 1);
+    struct Case { std::string reply; size_t count; int calls; };
+    for (bool starts_open : { false, true }) {
+        ReplyOptions opt;
+        opt.tools = &tools;
+        if (starts_open) opt.generation_prompt = fmt.reasoning_open;
+        std::shared_ptr<const ReplyParser> parser;
+        REQUIRE_EQ(ReplyParser::create(format, opt, &parser, &why), RAD_OK);
+        const std::string prefix = starts_open ? "" : fmt.reasoning_open;
+        const auto& close = fmt.reasoning_close;
+        for (const Case& c : {
+                 Case{ "abc" + close + call, 3 + close.size(), 1 },
+                 Case{ "abc\n" + call, 4, 1 },
+                 Case{ call + "\n" + call, 0, 2 },
+                 Case{ quoted + close + call, quoted.size() + close.size(), 1 },
+                 Case{ quoted + close + "text", quoted.size() + close.size(), 0 },
+                 Case{ "abc", 3, 0 },
+                 Case{ bad, bad.size(), 0 },
+                 Case{ partial, partial.size(), 0 } }) {
+            for (bool stream : { false, true }) {
+                Fixture f;
+                f.tmpl.real_parser = std::make_shared<ReplyParserBridge>(parser);
+                f.tmpl.think_open = fmt.reasoning_open;
+                f.tmpl.think_close = close;
+                f.tmpl.think_starts_open = starts_open;
+                f.sched.reply = prefix + c.reply;
+                json body = json::parse(R"({"messages":[{"role":"user","content":"hi"}],"max_tokens":512})");
+                body["tools"] = tools;
+                if (stream) {
+                    body["stream"] = true;
+                    body["stream_options"]["include_usage"] = true;
+                }
+                HttpResponse response = chat_post(f, body.dump());
+                REQUIRE_EQ(response.status, 200);
+                json usage;
+                std::string finish, reasoning;
+                if (stream) {
+                    const auto events = parse_sse_ok(drain(response));
+                    for (const auto& event : events) {
+                        if (event == "[DONE]") continue;
+                        const json chunk = json::parse(event);
+                        if (chunk.contains("usage")) { usage = chunk["usage"]; continue; }
+                        const auto& ch = chunk["choices"][0];
+                        if (!ch["finish_reason"].is_null()) finish = ch["finish_reason"].get<std::string>();
+                        reasoning += ch["delta"].value("reasoning_content", std::string());
+                    }
+                } else {
+                    const json result = json::parse(response.body);
+                    usage = result["usage"];
+                    const auto& ch = result["choices"][0];
+                    finish = ch["finish_reason"].get<std::string>();
+                    reasoning = ch["message"].value("reasoning_content", std::string());
+                    CHECK_EQ(ch["message"].value("tool_calls", json::array()).size(), (size_t)c.calls);
+                }
+                CHECK_EQ(usage["completion_tokens"].get<size_t>(), f.sched.reply.size());
+                CHECK_EQ(usage["completion_tokens_details"]["reasoning_tokens"].get<size_t>(),
+                         prefix.size() + c.count);
+                CHECK_EQ(finish, std::string(c.calls ? "tool_calls" : "stop"));
+                if (c.reply.find(quoted) == 0) CHECK_EQ(reasoning, quoted);
+            }
+        }
+    }
+}
+
 /* A reply that starts inside its reasoning block keeps its stop strings for the answer: one written
  * while thinking is text, and the first one after the closer cuts. The scheduler, which cannot
  * tell reasoning from answer, is handed none. A multi-token closer arrives across drains, which
@@ -3777,8 +3890,8 @@ TEST(version_load_and_ping_answer_the_shapes_clients_read) {
     CHECK(has(v.body, "\"version\""));
 #ifdef _WIN32
     const auto version = json::parse(v.body);
-    CHECK(version.at("abi_version") == 50);
-    CHECK(version.at("brilliance").at("windows_plugin_abi") == 1);
+    CHECK(version.at("abi_version") == 51);
+    CHECK(version.at("brilliance").at("windows_plugin_abi") == 2);
 #endif
 
     HttpResponse l = f.get("/load");

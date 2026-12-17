@@ -3314,6 +3314,22 @@ int parse_completion_request(const std::string& body, const OaiDeps& d, const Oa
         if (p.tokens.size() > longest) longest = p.tokens.size();
     }
     RAD_TRY(clamp_max_tokens(longest, lim, "prompt", out, err));
+
+    /* Keep the evidence while the original keys are visible. Even inert, ignored
+     * or empty session, cache, continuation and metadata fields disqualify.
+     * This never changes validation, sampling or which outputs are requested. */
+    static constexpr const char* plain[] = {
+        "model", "prompt", "n", "echo", "stream", "stream_options", "usage",
+        "max_tokens", "max_completion_tokens", "max_output_tokens", "max_new_tokens",
+        "n_predict", "seed", "temperature", "top_k", "top_p", "min_p", "typical_p", "typ_p",
+        "presence_penalty", "frequency_penalty", "repetition_penalty", "repeat_penalty",
+        "repeat_last_n", "dry_multiplier", "xtc_probability", "min_tokens", "stop",
+        "stop_token_ids", "ignore_eos", "priority", "logprobs", "n_probs",
+        "return_tokens", "return_token_ids", "timings_per_token", "return_progress"
+    };
+    out->plain_completion_fields = !native;
+    for (auto it = b.begin(); out->plain_completion_fields && it != b.end(); ++it)
+        out->plain_completion_fields = in_list(plain, it.key());
     return RAD_OK;
 }
 

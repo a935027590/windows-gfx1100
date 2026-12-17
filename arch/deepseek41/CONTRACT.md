@@ -3,8 +3,7 @@
 `arch/deepseek41` is upstream Radiance's port (baKon's, in radiance 2.3.0: the text graph, the
 vision tower, the IQ1_S / IQ2_XXS containers, llama.cpp's blocks for the linears and experts, the
 DSpark drafter). Brilliance's own adaptation of the earlier PR #266 tree, which this file used to
-describe, was replaced by it in the merge of upstream's main at 855c1b07 (win/UPSTREAM-UPDATE.md,
-section 14). What stays Brilliance's is how the model is placed on Windows cards and host memory.
+describe, was replaced by it in the merge of upstream's main at 855c1b07. What stays Brilliance's is how the model is placed on Windows cards and host memory.
 
 ## The container the profiles name
 

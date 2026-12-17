@@ -36,6 +36,20 @@ case $(uname -s) in
   MINGW*|MSYS*) WIN=1; SO=dll; OBJ=obj; ABS='[A-Za-z]:[/\]' ;;
   *) WIN=; SO=so; OBJ=o; ABS=/ ;;
 esac
+# Brilliance: the ROCm root the out-of-tree builds are given. ctest's registration exports it as
+# both ROCM_PATH and HIP_PATH (tests/CMakeLists.txt, win/cmake/BrillianceTests.cmake), but the build
+# shell (win/env.ps1) unsets ROCM_PATH on purpose and names the root in HIP_PATH alone, and a run
+# from that shell died on an unbound ROCM_PATH. Read the two in the order an installed radiance
+# does (radiance-config.cmake). Windows needs one for the SDK check below; elsewhere it stays
+# optional, as upstream's. A Windows path is given to CMake with forward slashes.
+ROCM=${ROCM_PATH:-${HIP_PATH:-}}
+if [ -n "$WIN" ]; then
+  if [ -z "$ROCM" ]; then
+    printf '%s\n' "FAIL: neither ROCM_PATH nor HIP_PATH names the ROCm root; run this test from ctest or from the build shell (win/env.ps1)"
+    exit 1
+  fi
+  ROCM=$(printf '%s' "$ROCM" | tr '\\' '/')
+fi
 # The tree's own C++ compiler, so the out-of-tree build does not depend on the host's default
 # (`c++` may be a different GCC than the one the installed ABI headers require).
 CCXX=""
@@ -75,18 +89,18 @@ say "installing $B into $P"
 run "$W/logs/install.log" cmake --install "$B" --prefix "$P"
 sdk_dir=
 if [ -n "$WIN" ]; then
-  run "$W/logs/sdk.log" cmake -S "$S/tests/oot_sdk" -B "$W/sdk" -G "$GEN" -DSDK_PREFIX="$P" -DCMAKE_PREFIX_PATH="$P;$ROCM_PATH"
+  run "$W/logs/sdk.log" cmake -S "$S/tests/oot_sdk" -B "$W/sdk" -G "$GEN" -DSDK_PREFIX="$P" -DCMAKE_PREFIX_PATH="$P;$ROCM"
   sdk_dir=$(cat "$W/sdk/sdk-dir.txt")
   mkdir -p "$W/vanilla"
   if cmake -S "$S/tests/oot_sdk" -B "$W/sdk" -G "$GEN" -DSDK_PREFIX="$W/vanilla" > "$W/logs/stale-sdk.log" 2>&1 ||
-     ! grep -q 'Expected Brilliance SDK ABI 1' "$W/logs/stale-sdk.log"; then
+     ! grep -q 'Expected Brilliance SDK ABI 2 (Radiance 51)' "$W/logs/stale-sdk.log"; then
     fail "cached radiance_DIR outside the requested prefix was accepted"
   fi
   cp "$sdk_dir/radiance-config-version.cmake" "$W/vanilla/"
-  echo 'set(RADIANCE_ABI_VERSION 50)' > "$W/vanilla/radiance-config.cmake"
+  echo 'set(RADIANCE_ABI_VERSION 51)' > "$W/vanilla/radiance-config.cmake"
   if cmake -S "$S/tests/oot_sdk" -B "$W/bad-sdk" -G "$GEN" -DSDK_PREFIX="$W/vanilla" > "$W/logs/bad-sdk.log" 2>&1 ||
-     ! grep -q 'Expected Brilliance SDK ABI 1' "$W/logs/bad-sdk.log"; then
-    fail "vanilla Radiance 50 prefix did not trigger Brilliance SDK refusal"
+     ! grep -q 'Expected Brilliance SDK ABI 2 (Radiance 51)' "$W/logs/bad-sdk.log"; then
+    fail "vanilla Radiance 51 prefix did not trigger Brilliance SDK refusal"
   fi
 fi
 
@@ -145,12 +159,12 @@ done
 # Each plugin installs its plugin file under $H and anything else it ships (libr4d's r4d_selftest)
 # under the package's prefix, as a third party installing into that radiance would.
 #
-# The ROCm the environment names (the test sets ROCM_PATH to the one the tree links) goes on the
-# prefix path beside the package: CMake otherwise takes the HIP runtime from wherever the HIP
-# compiler sits, and a tree whose compiler comes from another ROCm build than its runtime would
-# get a libr4d linked against that build's runtime, which then fails to load.
+# The ROCm the environment names (the test sets ROCM_PATH to the one the tree links; ROCM, above)
+# goes on the prefix path beside the package: CMake otherwise takes the HIP runtime from wherever
+# the HIP compiler sits, and a tree whose compiler comes from another ROCm build than its runtime
+# would get a libr4d linked against that build's runtime, which then fails to load.
 PP="$P"
-[ -n "${ROCM_PATH:-}" ] && PP="$P;$ROCM_PATH"
+[ -n "$ROCM" ] && PP="$P;$ROCM"
 # Brilliance: on Windows the HIP compiler arrives through HIPCXX (above), not on the command line.
 HIPX=""
 [ -n "$HIPC" ] && [ -z "$WIN" ] && HIPX="-DCMAKE_HIP_COMPILER=$HIPC"
@@ -273,21 +287,11 @@ if [ -n "$WIN" ]; then
     cmp -s "$W/qwen4.tree.schemas" "$W/qwen4.oot.schemas" || fail "Qwen4 schemas differ out of tree"
     say "2c. the Qwen4 home: the same plugins and schemas out of tree"
   fi
-  cast_home="$B/radiance_home_opencast"
-  cast_oot="$W/opencasthome"
-  build_one plugin/opencast "$J" "$cast_oot"
-  install_one plugin/opencast
-  [ "$(sets "$cast_home")" = "$(sets "$cast_oot")" ] || fail "OpenCast home differs out of tree"
-  "$B/bin/rad-schemas" "$cast_home/kernels/opencast.dll" > "$W/opencast.tree.schemas"
-  "$B/bin/rad-schemas" "$cast_oot/kernels/opencast.dll" > "$W/opencast.oot.schemas"
-  cmp -s "$W/opencast.tree.schemas" "$W/opencast.oot.schemas" || fail "OpenCast schemas differ out of tree"
-  L="$P/share/radiance-looper"
-  [ -f "$L/kernels/loopk.dll" ] && [ -f "$L/architectures/qwen4exp_fp8.dll" ] || fail "incomplete installed Looper home"
-  [ "$(sets "$B/radiance_home_looper")" = "$(sets "$L")" ] || fail "installed Looper home differs"
-  "$P/bin/rad-schemas" "$L/kernels/loopk.dll" > "$W/loopk.schemas"
-  run "$W/logs/looper.log" env HIP_VISIBLE_DEVICES=-1 "$P/bin/rad-info" --plugins --home "$L;$P/share/radiance"
-  grep -q 'qwen4exp_fp8.*+looper' "$W/logs/looper.log" || fail "installed Looper architecture did not shadow stock"
-  say "2d. installed Looper home: loopk and the shadowing Qwen4 architecture"
+  # The Windows package excludes both optional homes. Reject stale installations.
+  for disabled in opencast looper; do
+    [ ! -d "$P/share/radiance-$disabled" ] || fail "disabled $disabled home was installed"
+  done
+  say "2d. disabled plugin homes absent"
 fi
 
 # 3. The same registration, from each home alone. No card: the test must not depend on one, and

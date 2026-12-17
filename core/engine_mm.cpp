@@ -15,6 +15,10 @@
  */
 #include "engine_priv.h"
 
+#if defined(_WIN32)
+#include "sched/encoder_drain.h"
+#include <optional>
+#endif
 #include "mm/processor.h"
 
 #include <chrono>
@@ -165,12 +169,39 @@ int Engine::run_encodes() {
     }
 
     if (!parts.empty()) {
+#if defined(_WIN32)
+        /* The step thread has no outer handler. Establish one locally so
+         * exception unwinding runs the drains even if rethrow terminates it. */
+        try {
+#endif
         const RadBatch* b = sched_.build_encoder(parts, enc_step_++, enc);
         if (!b) return RAD_E_STATE;
+#if defined(_WIN32)
+        /* Take the builder's uploads before rank_devices or the gate can
+         * allocate. Acquire at the original point, release after the drain. */
+        std::optional<TpStepLock> tp_lock;
+        auto sync_rank = [this](size_t r) { return rad_stream_sync(ranks_[r]->ctx.stream()); };
+        EncoderDrain pass(ranks_.size(), sync_rank, [] {
+            fatal("encoder readback did not drain; request storage is still owned");
+        });
+        /* Debug destinations have a shorter lifetime than the pass. Even
+         * a failed copy must finish before its temporary leaves scope. */
+        auto read_dump = [&](void* dst, const void* src, int64_t bytes) {
+            EncoderDrain local(1, sync_rank, [&] {
+                pass.finish();
+                fatal("encoder diagnostic readback did not drain; staging is still owned");
+            });
+            return rad_memcpy_async(dst, src, bytes, r0.ctx.stream());
+        };
+#endif
         /* Hold the per-card step gate across encoder passes (exclusive for TP>=2, shared for
          * TP=1) so TpCardPause waits for encoder GPU work to drain before remapping VMem. */
         const std::vector<int> tp_cards = rank_devices();
+#if defined(_WIN32)
+        tp_lock.emplace(tp_cards, !tp_cards.empty());
+#else
         TpStepLock tp_lock(tp_cards, !tp_cards.empty());
+#endif
         RAD_TRY(prepare_release(b));
         /* Diagnostic: RADIANCE_DEBUG_MM_DUMP also writes the card's pixel staging exactly
          * as the pass reads it, so a bad upload is visible without a host probe. */
@@ -178,8 +209,12 @@ int Engine::run_encodes() {
             const int64_t nbytes = (int64_t)b->enc_n_patch * enc.patch_dim *
                                    (int64_t)sizeof(uint16_t);
             std::vector<char> pix((size_t)nbytes);
+#if defined(_WIN32)
+            if (read_dump(pix.data(), b->enc_pixels, nbytes) >= 0) {
+#else
             if (rad_memcpy_async(pix.data(), b->enc_pixels, nbytes, r0.ctx.stream()) >= 0) {
                 rad_stream_sync(r0.ctx.stream());
+#endif
                 char path[512];
                 std::snprintf(path, sizeof path, "%s/mm_pix.%016llx%016llx.raw", dump_dir,
                               (unsigned long long)parts.front().item->key_hi,
@@ -210,12 +245,16 @@ int Engine::run_encodes() {
         auto finish_copies = [&](int first_error) {
             /* Never release a request's destinations or tp_lock while GPU work from this pass can
              * still be running, even after an error. */
+#if defined(_WIN32)
+            pass.finish();
+#else
             int fence_error = RAD_OK;
             for (auto& rk : ranks_) {
                 const int status = rad_stream_sync(rk->ctx.stream());
                 if (status < 0 && fence_error == RAD_OK) fence_error = status;
             }
             if (fence_error < 0) fatal("encoder readback did not drain; request storage is still owned");
+#endif
             return first_error;
         };
         const int st = step_status_.load(std::memory_order_acquire);
@@ -271,15 +310,28 @@ int Engine::run_encodes() {
             /* `out` is the encoder's device buffer. The untyped path copies with
              * rad_memcpy_async; a host memcpy of that pointer faults. */
             std::vector<uint16_t> host_out((size_t)ncopy, 0);
+#if defined(_WIN32)
+            /* Both destinations must outlive the guard, including if the
+             * second allocation throws while host_out is in flight. */
+            std::vector<uint16_t> sr;
+            EncoderDrain typed_copy(1, sync_rank, [] {
+                fatal("encoder typed readback did not drain; host staging is still owned");
+            });
+#endif
             if (ncopy > 0 &&
                 rad_memcpy_async(host_out.data(), out,
                                  host_out.size() * sizeof(uint16_t), r0.ctx.stream()) < 0)
                 return RAD_E_STATE;
+#if defined(_WIN32)
+            auto drain_typed = [&]() { typed_copy.finish(); };
+            sr.resize((size_t)(4 * n_embd), 0);
+#else
             auto drain_typed = [&]() {
                 if (rad_stream_sync(r0.ctx.stream()) < 0)
                     fatal("encoder typed readback did not drain; host staging is still owned");
             };
             std::vector<uint16_t> sr((size_t)(4 * n_embd), 0);
+#endif
             if (enc.span_rows) {
                 void* sp = r0.ctx.buf_ptr(enc.span_rows);
                 if (sp &&
@@ -319,10 +371,14 @@ int Engine::run_encodes() {
                     const int64_t rows = d.rows > 0 ? std::min<int64_t>(d.rows, nrow) : nrow;
                     void* ptr = r0.ctx.buf_ptr((rad_buf)bi);
                     std::vector<char> raw((size_t)(rows * rowb));
+#if defined(_WIN32)
+                    if (!ptr || read_dump(raw.data(), ptr, raw.size()) < 0) continue;
+#else
                     if (!ptr || rad_memcpy_async(raw.data(), ptr, raw.size(),
                                                  r0.ctx.stream()) < 0)
                         continue;
                     rad_stream_sync(r0.ctx.stream());
+#endif
                     char path[512];
                     std::snprintf(path, sizeof path, "%s/mm_%016llx%016llx_buf.%s.raw",
                                   dump_dir, (unsigned long long)parts.front().item->key_hi,
@@ -350,6 +406,11 @@ int Engine::run_encodes() {
                 if (dump_dir && *dump_dir) dump(it, ".bf16", it.embd.data(), it.embd.size());
             }
         }
+#if defined(_WIN32)
+        } catch (...) {
+            throw;  // Preserve the original exception after draining.
+        }
+#endif
     }
 
     std::vector<std::shared_ptr<mm::Item>> remaining;

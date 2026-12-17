@@ -312,6 +312,15 @@ private:
         return cfg_.world_size > 1 && cfg_.n_vocab_local < cfg_.n_vocab;
     }
 
+    /* The same counter as usage, plus a tentative Hermes envelope while the lazy grammar
+     * is gated. Kept by value so each speculative path gets its own lookahead. */
+    struct ThinkingBudget : ReasoningCount {
+        enum Phase : uint8_t { Prose, Open, Object, After } phase = Prose;
+        uint8_t matched = 0;
+        bool quoted = false, escaped = false;
+        void advance(const ReasoningSpan& span, int32_t token, const VocabView* hermes);
+    };
+
     /* `dry` holds the resolved sequence breakers, empty when the request sent none. Empty does
      * not mean DRY is off; DRY runs whenever its multiplier is set. */
     struct SeqState {
@@ -323,7 +332,8 @@ private:
         DryBreakers                     dry;
         /* Reasoning-block state over `output[0, think_seen)`. build_step advances it over the
          * newly committed tokens only. Read only when the request carries a thinking budget. */
-        ReasoningCount                  think;
+        ThinkingBudget                  think;
+        bool                            hermes = false;
         size_t                          think_seen = 0;
         /* SamplingParams::grammar_after_reasoning: the reasoning block over the tokens the grammar
          * was offered, kept beside it by accept_token, and the span it is read by. */

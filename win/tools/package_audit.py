@@ -302,7 +302,8 @@ def vendor_native(rel):
     }:
         return True
     folder, _, name = rel.rpartition("/")
-    return folder == "bin" and (name in VENDOR_BIN or VENDOR_DLL.fullmatch(name))
+    return folder in ("bin", "runtime/brt") and (
+        name in VENDOR_BIN or VENDOR_DLL.fullmatch(name))
 
 
 def accepted_vendor_paths():
@@ -384,7 +385,8 @@ def check_manifest(pkg, rep):
     mp = os.path.join(pkg, "MANIFEST.json")
     if not os.path.isfile(mp):
         return
-    raw = open(mp, "rb").read()
+    with open(mp, "rb") as manifest:
+        raw = manifest.read()
     if raw.startswith(b"\xef\xbb\xbf"):
         rep.warn("manifest", "MANIFEST.json starts with a byte-order mark")
     m = json.loads(raw.decode("utf-8-sig"))
@@ -406,6 +408,30 @@ def check_manifest(pkg, rep):
         rep.err("manifest", "build_tree exposes an absolute build-machine path")
     files = m.get("files", {})
     check_goose_scheduler(m, files, rep)
+    runtime = {k for k in files if k.startswith("runtime/brt/")}
+    if m.get("package") == prefix or runtime or "brilliance_runtime" in m:
+        host, rank = "runtime/brt/radiance.exe", "bin/radiance.exe"
+        expected = {"schema": 2, "supervisor": host, "rank": rank, "device": "brt-hip",
+                    "mode": "integrated", "source_commit": m.get("source_commit")}
+        if m.get("brilliance_runtime") != expected or not files.get(host) or not files.get(rank) or (
+                files[host] == files[rank]):
+            rep.err("runtime", "missing or mismatched Brilliance Runtime host, rank or identity")
+        for entry in ("dashboard/model_plugins.py", "libexec/brilliance/native-local.yaml"):
+            if not files.get(entry):
+                rep.err("runtime", "missing launch component " + entry)
+        required = {host}
+        for path, digest in files.items():
+            if not path.startswith("bin/") or not path.lower().endswith(".dll"):
+                continue
+            name = path[4:]
+            if name.lower() == "webview2loader.dll" or name.lower() in HIP_DLLS:
+                continue
+            peer = "runtime/brt/" + name
+            required.add(peer)
+            if files.get(peer) != digest:
+                rep.err("runtime", "dependency mismatch in " + peer)
+        if runtime != required:
+            rep.err("runtime", "unexpected or missing files " + str(sorted(runtime ^ required)))
     seen = set()
     for rel, full in walk(pkg):
         if rel == "MANIFEST.json":

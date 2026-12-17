@@ -3,6 +3,9 @@
  */
 #include <vector>
 #include "ctx.h"
+#if defined(_WIN32)
+#include "brt/card_tables.h"
+#endif
 #include "kvstream/bind.h"
 #include "kvstream/stage.h"
 #include "xp_state.h"
@@ -23,6 +26,18 @@ Ctx::Ctx() = default;
 Ctx::~Ctx() { shutdown(); }
 
 int Ctx::init(const CtxDesc& d) {
+#if defined(_WIN32)
+    if (declared_tables_only() || (d.card_tables && wtab_mode_ != WtabMode::Fresh))
+        return RAD_E_STATE;
+    wtab_mode_ = d.card_tables ? WtabMode::Pending : WtabMode::Reference;
+    if (d.card_tables) {
+        const int rc = d.card_tables->claim(d, wtab_limit_);
+        if (rc < 0) {
+            RAD_ERR("weight tables: invalid or reused TP1 declaration or slab coverage");
+            return rc;
+        }
+    }
+#endif
     if (!d.program) return RAD_E_INVAL;
     program_   = d.program;
     rank_      = d.rank;
@@ -118,6 +133,7 @@ void Ctx::shutdown() {
     if (own_lane1_ && lane1_) rad_stream_destroy(lane1_);
     lane1_      = nullptr;
     own_lane1_  = false;
+    lane1_high_ = false;
     lane_       = 0;
     scratch_open_[0] = scratch_open_[1] = false;
 
@@ -1004,6 +1020,21 @@ void Ctx::dump_profile() const {
 
 /* ================================================================== the step driver */
 
+/* Brilliance: BRILLIANCE_LANE1_PRIORITY. RadianceErnie55 PR #15 and Radiance PR #1221 create the
+ * second lane at high priority, so a small all-reduce grid there is dispatched on every rank
+ * instead of waiting behind lane 0's compute (lane 0 stays normal, so it never preempts the
+ * mover). Here it is an opt-in: HIP on Windows has so far accepted stream priorities and ignored
+ * them (win/device/hipnative.cpp, n_stream_create), and lane 1 also carries other models' overlap
+ * work. 1 high, 0 normal (unset or empty too), -1 a value that is neither. */
+static int lane1_priority_arg(const char* v) {
+    if (!v || !*v) return 0;
+    for (const char* on : { "high", "1", "on" })
+        if (!std::strcmp(v, on)) return 1;
+    for (const char* off : { "normal", "0", "off" })
+        if (!std::strcmp(v, off)) return 0;
+    return -1;
+}
+
 /* Lazy, so an architecture that never asks for a second lane runs exactly the single-lane code
  * path. */
 int Ctx::lane_init() {
@@ -1015,11 +1046,23 @@ int Ctx::lane_init() {
         if (lane1_ && own_lane1_) rad_stream_destroy(lane1_);
         lane1_ = nullptr;
         own_lane1_ = false;
+        lane1_high_ = false;
         return rc;
     };
     RAD_TRY(rad_dev_set(device_));
-    RAD_TRY(rad_stream_create(&lane1_, 0));
+    const char* prio = std::getenv("BRILLIANCE_LANE1_PRIORITY");
+    int high = lane1_priority_arg(prio);
+    if (high < 0) {
+        RAD_WARN("BRILLIANCE_LANE1_PRIORITY=%s is not high or normal; the second lane keeps "
+                 "normal priority", prio);
+        high = 0;
+    }
+    RAD_TRY(rad_stream_create(&lane1_, high));
     own_lane1_ = true;
+    lane1_high_ = high != 0;
+    if (lane1_high_)
+        RAD_INFO("card %d: the second lane's stream was asked for at high priority "
+                 "(BRILLIANCE_LANE1_PRIORITY)", device_);
     /* Local scope: a lane join only orders this card's two queues. */
     for (int i = 0; i < 2; ++i) {
         if (!lane_ev_[i]) {

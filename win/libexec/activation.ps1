@@ -2,7 +2,10 @@ function Select-BrlActivation([string[]]$Lines, $Catalog, [bool]$Cpu) {
   $stock = $Catalog | Where-Object project -eq 'radiance' | Select-Object -First 1
   $shadows = @($Catalog | Where-Object type -eq 'shadow-architecture')
   $selected = @(
-    if ($Lines -match '^\s*looper-(mode|adapter|passes)\s*:') { $shadows }
+    if (($Lines -match '^\s*looper-[\w-]+\s*:') -or
+        ($Lines -match '^\s*kernels\s*:[^#]*\b(?:lib)?(?:opencast|loopk)\b')) {
+      throw 'Looper and OpenCast are disabled in this build. Choose a stock profile.'
+    }
     $overlays = @($Catalog | Where-Object type -eq 'private-overlay')
     $extensions = @($Catalog | Where-Object {
       -not $Cpu -and $_.type -eq 'dll' -and $_.kind -eq 'kernels' -and

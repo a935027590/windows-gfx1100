@@ -242,7 +242,7 @@ def preview(record, plan):
 
 
 def put_record(chat, record, locator, projection, *, title=None, same=False, **extra):
-    context = {field: record[field] for field in ("provider", "local", "effort", "workspace_id",
+    context = {field: record[field] for field in ("provider", "local", "effort", "mode", "workspace_id",
                                                  "working_folder", "imported", "providerSelection",
                                                  "private_form_tools") if field in record}
     chat.history.save(record["id"], record["model"], record.get("workspace"), locator, projection["messages"],

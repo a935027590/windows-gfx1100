@@ -1,7 +1,14 @@
-import { api, chooseModelFile, json } from "./dashboard.js";
+import { api, chooseModelFile, fillPatchPicker, json, needsPatch, showPatchStatus } from "./dashboard.js";
 
 const $ = (id) => document.getElementById(id);
 const profile = $("bench-profile");
+const plugin = $("bench-plugin");
+const picker = $("bench-patch-picker");
+const patchStatus = $("bench-patch-status");
+let patchInfo;
+let patchTimer;
+let patchRequest = 0;
+let patchKey;
 const states = {
   submitting: "Submitting", held: "Waiting for manager approval", queued: "Waiting for a solo window",
   starting: "Loading model", running: "Measuring", draining: "Stopping model", lingering: "Waiting for processes",
@@ -34,27 +41,70 @@ function selectedProfile() {
   return catalog?.profiles.find((item) => item.profile === profile.value);
 }
 
+function modelPath() {
+  return $("bench-model").value.trim() || selectedProfile()?.entries[0]?.detected || "";
+}
+
+function updatePatch() {
+  showPatchStatus(plugin, patchStatus, patchInfo, "running BetterBench");
+  controls();
+}
+
+function checkPatches() {
+  const path = modelPath();
+  const key = JSON.stringify([profile.value, path]);
+  if (key === patchKey && patchInfo) return;
+  patchKey = key;
+  const request = ++patchRequest;
+  clearTimeout(patchTimer);
+  patchInfo = null;
+  fillPatchPicker(plugin, picker, patchStatus, null);
+  controls();
+  if (!profile.value || !path || location.hash !== "#benchmarks") return;
+  picker.hidden = false;
+  patchStatus.textContent = "Checking model patches…";
+  const query = new URLSearchParams({ path, plugins_for: profile.value });
+  patchTimer = setTimeout(async () => {
+    try {
+      const file = await json(`/api/model-file?${query}`);
+      if (request !== patchRequest) return;
+      if (!file.plugins) throw new Error("Could not check model patches.");
+      patchInfo = file.plugins;
+      fillPatchPicker(plugin, picker, patchStatus, patchInfo);
+      updatePatch();
+    } catch (failure) {
+      if (request !== patchRequest) return;
+      patchInfo = null;
+      patchStatus.textContent = failure.message;
+      controls();
+    }
+  }, 180);
+}
+
 function showProfile() {
   const found = selectedProfile()?.entries[0]?.detected;
   $("bench-model-status").textContent = found || (profile.value ? "Choose an existing local .rad file." : "");
   $("bench-model").required = Boolean(profile.value && !found);
   // A required file must be visible, so open Options when the profile has no local copy.
   if ($("bench-model").required) $("bench-options").open = true;
+  checkPatches();
 }
 
 function loadProfiles(data) {
   const old = profile.value;
   catalog = data;
-  const candidates = catalog.profiles.filter((item) => !item.entries[0].capability).sort((a, b) =>
+  const candidates = catalog.profiles.filter((item) => !item.pipeline && item.entries.length === 1
+    && !item.entries[0].capability).sort((a, b) =>
     Number(Boolean(b.entries[0].detected)) - Number(Boolean(a.entries[0].detected)) ||
     (a.download_gib ?? Infinity) - (b.download_gib ?? Infinity));
   profile.replaceChildren(new Option("Choose a profile", ""));
   for (const item of candidates) {
-    // The title alone; when two profiles share it, the card count tells them apart (as on Local Models).
-    const tp = Number(item.gpus || item.entries[0].defaults.tp || 1);   // stages x tp for a pipeline profile
+    // A custom profile can share both its title and GPU count with a shipped preset.
+    const tp = Number(item.gpus || item.entries[0].defaults.tp || 1);
     const shared = candidates.some((other) => other !== item && other.title === item.title);
     const label = shared ? `${item.title} (${tp} GPU${tp === 1 ? "" : "s"})` : item.title;
-    profile.add(new Option(label, item.profile));
+    const custom = item.profile.startsWith("custom/");
+    profile.add(new Option(custom ? `Custom · ${item.profile.slice(7)} · ${label}` : label, item.profile));
   }
   const defaultName = candidates.find((item) => item.profile === catalog.default_profile && item.entries[0].detected);
   profile.value = candidates.some((item) => item.profile === old) ? old :
@@ -125,7 +175,7 @@ function showRun() {
   $("bench-run-profile").textContent = detail.model || detail.profile;
   $("bench-run-state").textContent = detail.message || states[detail.phase] || detail.phase;
   $("bench-run-state").classList.toggle("error", detail.phase === "failed");
-  $("bench-job").textContent = [detail.job, detail.quick ? "Quick" : "Standard", detail.buses && `PCI ${detail.buses}`,
+  $("bench-job").textContent = [detail.job, detail.created && (detail.quick ? "Quick" : "Standard"), detail.buses && `PCI ${detail.buses}`,
     detail.phases.join(", ")].filter(Boolean).join(" · ");
   $("bench-cancel").hidden = !detail.can_cancel;
   $("bench-save-report").hidden = $("bench-save-data").hidden = !detail.has_result;
@@ -134,6 +184,7 @@ function showRun() {
 
 function controls() {
   $("bench-launch").disabled = actionInProgress || !availability || Boolean(availability.error)
+    || Boolean(modelPath() && (!patchInfo || needsPatch(plugin, patchInfo)))
     || availability.observe || engineOwned || rows.some((run) => active.has(run.phase));
 }
 
@@ -172,7 +223,9 @@ async function refresh() {
         row.type = "button";
         row.dataset.run = run.id;
         node(row, "strong", run.model || run.profile);
-        node(row, "small", `${states[run.phase] || run.phase} · ${new Date(run.created * 1000).toLocaleDateString()}`);
+        node(row, "small", run.created
+          ? `${states[run.phase] || run.phase} · ${new Date(run.created * 1000).toLocaleDateString()}`
+          : "Check run files");
         row.addEventListener("click", () => { selected = run.id; showRun(); });
       }
     }
@@ -217,8 +270,11 @@ async function save(name) {
 }
 
 profile.addEventListener("change", () => { $("bench-model").value = ""; showProfile(); });
+$("bench-model").addEventListener("input", checkPatches);
+plugin.addEventListener("change", updatePatch);
 $("bench-browse").addEventListener("click", () => chooseModelFile((entry) => {
   $("bench-model").value = entry.path;
+  checkPatches();
   $("bench-model").focus();
 }));
 document.addEventListener("brilliance:catalog", ({ detail }) => loadProfiles(detail));
@@ -232,10 +288,11 @@ $("bench-preset").addEventListener("change", () => {
 });
 $("bench-config").addEventListener("submit", event => {
   event.preventDefault();
-  if (actionInProgress) return;
+  if ($("bench-launch").disabled || !patchInfo) return;
   const phases = [...document.querySelectorAll("#bench-phases :checked")].map(input => input.value);
   void act("/api/benchmarks/start", {
-    profile: profile.value, model_path: $("bench-model").value.trim(), buses: $("bench-buses").value,
+    profile: profile.value, model_path: modelPath(), buses: $("bench-buses").value,
+    ...(plugin.value ? { plugin: plugin.value } : {}),
     context: $("bench-context").valueAsNumber || null, parallel: $("bench-parallel").valueAsNumber || null,
     quick: $("bench-preset").value === "quick", phases, ram: $("bench-ram").valueAsNumber || null,
     estimate: $("bench-minutes").valueAsNumber,
@@ -244,5 +301,5 @@ $("bench-config").addEventListener("submit", event => {
 $("bench-cancel").addEventListener("click", () => void act("/api/benchmarks/cancel", { id: selected }));
 $("bench-save-report").addEventListener("click", () => void save("results.html"));
 $("bench-save-data").addEventListener("click", () => void save("results.json"));
-window.addEventListener("hashchange", () => void refresh());
+window.addEventListener("hashchange", () => { checkPatches(); void refresh(); });
 void refresh();

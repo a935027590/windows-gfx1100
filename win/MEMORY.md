@@ -48,6 +48,19 @@ The planner puts each weight in the fastest tier that has room, in this order:
 4. **The drive**: read from the model file on demand. The slowest; the startup report warns about
    it.
 
+Windows can attribute the same GPU allocation to several processes. The log lists the
+individual charges for diagnosis. When Windows supplies a valid dedicated-memory total for
+the same adapter and sample, Brilliance bounds the charge for other processes by that total
+less the engine's own use, with 64 MiB for sampling differences. Missing or inconsistent
+readings retain the conservative per-process check. Driver and display reserves still apply.
+
+When other programs leave too little VRAM on a single card, eligible Qwen4 and Inkling models
+can use the file tier for experts that overflow the pinned pool. Brilliance tries to keep all
+of that overflow in ordinary RAM if at least 6 GiB will stay free. If memory runs short before
+the store is filled, Brilliance uses the drive instead. Experts evicted from the pinned pool
+can still cause disk reads. An explicit `expert-ram-mib` takes precedence, including zero to
+skip the store.
+
 What sets the speed of a big mixture-of-experts model is how many of the experts each step uses sit
 in tiers 1 and 2. Two levers matter most:
 

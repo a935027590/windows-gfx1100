@@ -393,7 +393,11 @@ class DashboardFixture(unittest.TestCase):
     """A Dashboard over a two-profile package whose Hub requests the recorded answers serve."""
 
     def setUp(self):
-        sys.modules.pop("dashboard", None)
+        previous = sys.modules.pop("dashboard", None)
+        if previous is not None:
+            self.addCleanup(sys.modules.__setitem__, "dashboard", previous)
+        else:
+            self.addCleanup(sys.modules.pop, "dashboard", None)
         from dashboard import Dashboard
         scratch = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(scratch.cleanup)

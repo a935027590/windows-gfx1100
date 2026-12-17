@@ -24,6 +24,8 @@ struct GlmRouter {
          * rows whose mask (RadBatch::vl_mask) is 1 and `correction` on the rest
          * (router_scored_topk_vl). Selection only, weights as on the text rows. */
         int vl = 0;
+        /* Global label -> checkpoint row, shared by projection and both corrections. */
+        const int32_t* row_order = nullptr;
     };
     struct Src {
         const char *weight = nullptr, *correction = nullptr;
@@ -59,6 +61,17 @@ struct GlmRouter {
         correction = decl_w(b, cn, RAD_F32, { c.experts }, RAD_ACCESS_PER_TOKEN, RAD_SHARD_NONE,
                             grp_layer(layer));
         if (!projection || !correction) return RAD_E_INVAL;
+        if (c.row_order) {
+            if (c.groups != 1) return RAD_E_UNSUPPORTED;
+            bool seen[512] = {};
+            for (int64_t j = 0; j < c.experts; ++j) {
+                const int32_t id = c.row_order[j];
+                if (id < 0 || id >= c.experts || seen[id]) return RAD_E_INVAL;
+                seen[id] = true;
+            }
+            RAD_ARCH_TRY(rad_weight_row_order(b, projection, c.row_order, c.experts));
+            RAD_ARCH_TRY(rad_weight_row_order(b, correction, c.row_order, c.experts));
+        }
         op_project = declare_glm_projection(b, c.rows, c.experts, g.n_embd, projection, packed,
                                             w.input, w.logits);
         RAD_ARCH_TRY(split.declare(b, nm, g, name, c.rows, c.experts, g.n_embd, projection, w.input,
@@ -99,6 +112,8 @@ struct GlmRouter {
             correction_vl_w = decl_w(b, vn, RAD_F32, { c.experts }, RAD_ACCESS_PER_TOKEN,
                                      RAD_SHARD_NONE, grp_layer(layer));
             if (!correction_vl_w) return RAD_E_INVAL;
+            if (c.row_order)
+                RAD_ARCH_TRY(rad_weight_row_order(b, correction_vl_w, c.row_order, c.experts));
             op_select_vl =
                 rw(b,
                    RAD_OP(b, "router_scored_topk_vl",

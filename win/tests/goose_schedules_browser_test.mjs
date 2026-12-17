@@ -88,6 +88,10 @@ try {
   assert.match(await evaluate(query(mount + " > p") + ".textContent"), /Keep running.*Full Quit/);
   const addSchedule = mount + " > .panel-head .primary";
   const createRecipe = picker + " button[aria-haspopup=dialog]";
+  await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await evaluate("if (document.querySelector('#welcome')?.open) document.querySelector('#welcome-close').click()");
+  await evaluate("location.hash = 'recipes'");
+  await wait(() => evaluate(query(addSchedule) + ".getClientRects().length"), "visible schedules");
   await click(addSchedule);
   await wait(() => evaluate("document.activeElement === " + query(createRecipe)), "create recipe focus");
   assert.equal(await text(createRecipe), "Create a recipe");
