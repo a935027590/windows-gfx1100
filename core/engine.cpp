@@ -32,6 +32,7 @@
 #include "place/rtrace.h"
 #include "sample/accept.h"
 #include "sched/scheduler.h"
+#include "mem/vram_budget.h"
 #include "server/bridges.h"
 #include "server/front.h"
 #include "server/server.h"
@@ -748,7 +749,13 @@ int Engine::xflex_grow_to(int64_t bytes, ExpertMemoryOps& memory) {
         missing = std::max(missing, bytes - range.committed_bytes(range.size() - bytes, bytes));
     }
     const bool granted = missing > 0;
-    if (granted && !broker_->flex_grow(rank_devices(), missing)) return RAD_E_FULL;
+    if (granted) {
+        if (broker_) {
+            if (!broker_->flex_grow(rank_devices(), missing)) return RAD_E_FULL;
+        } else if (!auto_flex_room(missing)) {
+            return RAD_E_FULL;
+        }
+    }
     struct Reservation {
         VramBroker* broker;
         ~Reservation() { if (broker) broker->flex_done(); }
@@ -795,6 +802,20 @@ int Engine::xflex_grow_to(int64_t bytes, ExpertMemoryOps& memory) {
     return RAD_OK;
 }
 
+/* Single-model auto headroom: the slab may grow only into free HIP memory beyond the selected
+ * headroom and the same 512 MiB cushion Fleet::flex_room leaves for other processes. */
+bool Engine::auto_flex_room(int64_t bytes) const {
+    if (bytes <= 0) return false;
+    for (size_t rank = 0; rank < ranks_.size(); ++rank) {
+        RadDeviceProps props{};
+        if (rad_dev_props(ranks_[rank]->device, &props) < 0) return false;
+        const int64_t head = vram_budget_headroom_mib(cfg_, rank) * ((int64_t)1 << 20);
+        const int64_t room = props.vram_free - head - ((int64_t)512 << 20);
+        if (room < bytes) return false;
+    }
+    return true;
+}
+
 /* Every tenth of a second on the step loop. While recently busy, or restoring backing a
  * peer's recall removed, the slab grows a GiB at a time into memory the fleet says no model
  * holds. Idle restoration stops at its previous watermark and never advertises eviction demand.
@@ -804,7 +825,7 @@ int Engine::xflex_grow_to(int64_t bytes, ExpertMemoryOps& memory) {
  * can make room for it (expert_flex_wanted), and asked again a second later; a backing that fails
  * waits five seconds. */
 void Engine::xflex_tick(bool busy) {
-    if (xflex_cap_ <= 0 || !broker_) return;
+    if (xflex_cap_ <= 0 || (!broker_ && !cfg_.gpu_headroom_auto)) return;
     const uint64_t now = rad_mono_ns();
     if (busy) xflex_busy_ns_ = now;
     if (now - xflex_ns_ < 100000000ull) return;
@@ -3339,7 +3360,7 @@ int Engine::step_loop() {
         sched_.step_finished();
         tier_tick();
         loan_tick(/*idle=*/false);
-        if (xflex_cap_ > 0 && broker_ && !ahead) {
+        if (xflex_cap_ > 0 && (broker_ || cfg_.gpu_headroom_auto) && !ahead) {
             if (tp_lock) {
                 if (gpu_work_pending) {
                     const int drc = drain_streams();
@@ -5110,10 +5131,19 @@ void Engine::tier_tick() {
 void Engine::expire_tick(uint64_t now_ns) {
     if (cfg_.prefix_cache_ttl <= 0 || now_ns - expire_last_ns_ < 1000000000ull) return;
     expire_last_ns_ = now_ns;
+    /* --prefix-cache-ttl-stop: normal expiry still discards older entries; only the last cached
+     * entry is kept, and the fleet stops the idle model gracefully so --prefix-cache-save keeps
+     * it. Without that switch the last entry expires like every other one. */
     PrefixCache& pc = ranks_[0]->prefix;
-    if (!pc.enabled()) return;
+    if (!pc.enabled()) {
+        prefix_ttl_stop_pending_.store(false, std::memory_order_release);
+        return;
+    }
     const auto lk = sched_.hold();
-    (void)pc.expire(now_ns, (uint64_t)cfg_.prefix_cache_ttl * 1000000000ull);
+    bool stopped = false;
+    (void)pc.expire(now_ns, (uint64_t)cfg_.prefix_cache_ttl * 1000000000ull,
+                    cfg_.prefix_cache_ttl_stop, &stopped);
+    prefix_ttl_stop_pending_.store(stopped, std::memory_order_release);
 }
 
 bool Engine::flush_copies() {

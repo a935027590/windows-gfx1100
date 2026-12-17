@@ -213,6 +213,12 @@ struct ConfigOpt {
 ConfigOpt opt_custom(const char* n, const char* a, const char* h, ParseFn p, ShowFn s) {
     return { n, a, h, std::move(p), std::move(s), nullptr };
 }
+ConfigOpt opt_custom_alias(const char* n, const char* a, const char* h, ParseFn p, ShowFn s,
+                           const char* alias) {
+    ConfigOpt o = opt_custom(n, a, h, std::move(p), std::move(s));
+    o.alias = alias;
+    return o;
+}
 ConfigOpt opt_str(const char* n, const char* a, const char* h,
                   std::string Config::*m, const char* empty = nullptr) {
     return { n, a, h,
@@ -830,9 +836,27 @@ const std::vector<ConfigOpt>& config_opts() {
                 "VRAM claimed on every card; the rest is left unclaimed.\n"
                 "Not with --gpu-headroom-mib", &Config::gpu_memory_mib, 1, INT64_MAX / ((int64_t)1 << 20), "0 (use --gpu-headroom-mib)"),
         /* --gpu-headroom is accepted as an alias of --gpu-headroom-mib. */
-        opt_int("--gpu-headroom-mib", "N",
-                "VRAM left unclaimed on every card (default 96).\n"
-                "Not with --gpu-memory-mib", &Config::gpu_headroom_mib, 0, INT64_MAX / ((int64_t)1 << 20), nullptr, "--gpu-headroom"),
+        opt_custom_alias("--gpu-headroom-mib", "N|auto",
+                "VRAM left unclaimed on every card (default 96); auto uses a 512 MiB\n"
+                "floor and lets a single-model expert slab grow into free VRAM.\n"
+                "Not with --gpu-memory-mib",
+                [](const char* f, const char* v, Config* c, ParseCtx*) {
+                    if (!std::strcmp(v, "auto")) {
+                        c->gpu_headroom_auto = true;
+                        c->gpu_headroom_mib = 512;   /* the floor the flex keeps unclaimed */
+                        return true;
+                    }
+                    int64_t x = 0;
+                    if (!parse_int(f, v, 0, INT64_MAX / ((int64_t)1 << 20), &x)) return false;
+                    c->gpu_headroom_auto = false;
+                    c->gpu_headroom_mib = x;
+                    return true;
+                },
+                [](const Config& c) {
+                    return c.gpu_headroom_auto ? std::string("auto")
+                                               : num_s(c.gpu_headroom_mib);
+                },
+                "--gpu-headroom"),
         opt_custom("--kv-cache-dtype", "T",
                 "bf16 (default) | i8 | i6r | i4r | fp8 -- i8 halves what a\n"
                 "token of context costs: K and V as int8 with one scale each per\n"
@@ -990,6 +1014,14 @@ const std::vector<ConfigOpt>& config_opts() {
                 "                                    or host memory (default 3600). 0 keeps it until the memory\n"
                 "                                    is wanted",
                 &Config::prefix_cache_ttl, 0, INT32_MAX, "0 (never)"),
+        opt_bool("--prefix-cache-ttl-stop", "BOOL",
+                "true: when the last cached conversation would expire under\n"
+                "                                    --prefix-cache-ttl, unload the idle model gracefully\n"
+                "                                    (drain and write --prefix-cache-save); older expired\n"
+                "                                    conversations still discard as usual. The next request\n"
+                "                                    loads it again. Needs --prefix-cache-save and a\n"
+                "                                    --prefix-cache-ttl above 0",
+                &Config::prefix_cache_ttl_stop, "true", "false"),
         opt_str("--prefix-cache-save", "FILE",
                 "keep the prefix cache across a graceful restart: on SIGTERM\n"
                 "                                    or an unload, write the host tier and the checkpoint slots\n"
@@ -997,6 +1029,11 @@ const std::vector<ConfigOpt>& config_opts() {
                 "                                    layout match, then delete it. Nothing is written while\n"
                 "                                    serving. Needs --prefix-cache-mib",
                 &Config::prefix_cache_save, "off"),
+        opt_bool("--prefix-cache-media-skip", "BOOL",
+                "true (default): a request whose media rows a prefix-cache hit\n"
+                "                                    already covers skips the encoder; false always encodes\n"
+                "                                    the media (for debugging)",
+                &Config::prefix_cache_media_skip, "true", "false"),
         opt_str("--prefill-model", "NAME",
                 "disaggregated prefill: prompts of this model are computed by\n"
                 "                                    the model NAME (the same container on other cards) and\n"
@@ -2113,6 +2150,16 @@ int config_parse(int argc, char** argv, Config* c) {
     if (c->given.count("--gpu-memory-mib") && c->given.count("--gpu-headroom-mib")) {
         RAD_ERR("--gpu-memory-mib claims the card and --gpu-headroom-mib leaves it unclaimed; "
                 "give one");
+        return RAD_E_INVAL;
+    }
+    if (c->prefix_cache_ttl_stop && c->prefix_cache_ttl <= 0) {
+        RAD_ERR("--prefix-cache-ttl-stop needs a --prefix-cache-ttl above 0: with 0 the cache "
+                "never expires, so there is no last conversation to unload at");
+        return RAD_E_INVAL;
+    }
+    if (c->prefix_cache_ttl_stop && c->prefix_cache_save.empty()) {
+        RAD_ERR("--prefix-cache-ttl-stop needs --prefix-cache-save: without a file to save the "
+                "cache to, unloading would lose it as an expiry does");
         return RAD_E_INVAL;
     }
 

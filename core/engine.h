@@ -238,6 +238,11 @@ public:
     int64_t flex_bytes() const;
     /* Jobs running with no open request (a video, an async shape): the model is at work. */
     int64_t background_jobs() const { return background_jobs_.load(std::memory_order_acquire); }
+    /* True while --prefix-cache-ttl-stop kept the last cached KV conversation from expiring. The
+     * fleet then unloads the idle model gracefully so its save file keeps that conversation. */
+    bool prefix_ttl_stop_pending() const {
+        return prefix_ttl_stop_pending_.load(std::memory_order_acquire);
+    }
     int64_t flex_release(int64_t bytes, bool preempt, int64_t wait_ms, bool kv = true);
     /* Expert flex (§6.7): the bytes on each card the expert slab holds past the claim, lent by the
      * fleet; they go first in flex_release, and with `kv` false they are all that goes. */
@@ -1175,6 +1180,7 @@ private:
     int64_t                       xflex_give(int64_t bytes);
     int64_t                       xflex_settle();
     int                           xflex_grow_to(int64_t bytes, ExpertMemoryOps& memory);
+    bool                          auto_flex_room(int64_t bytes) const;
     /* run_quiet's handoff to the step loop (quiet_service). */
     std::mutex quiet_call_mu_;  /* one caller owns the pending callback through completion */
     std::mutex                    quiet_mu_;
@@ -1668,9 +1674,13 @@ private:
     /* Poll any in-flight async host-tier restore; finalize & rebind once every rank's DMA has
      * landed. Caller MUST hold the scheduler mutex. Returns true if a restore completed. */
     bool poll_restore_locked();
-    /* --prefix-cache-ttl, once a second, with or without the tiers (PrefixCache::expire). */
+    /* --prefix-cache-ttl, once a second, with or without the tiers (PrefixCache::expire).
+     * --prefix-cache-ttl-stop keeps the last cached conversation from expiring and arms the fleet's
+     * idle unload, which then saves that conversation rather than dropping it. Other expired
+     * conversations still go. */
     void expire_tick(uint64_t now_ns);
     uint64_t expire_last_ns_ = 0;
+    std::atomic<bool> prefix_ttl_stop_pending_{false};
     /* Issue and land every waiting host copy now. Called under the scheduler's lock by an
      * eviction that would otherwise erase what the copies cover. True when any landed. */
     bool flush_copies();
