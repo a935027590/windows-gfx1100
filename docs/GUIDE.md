@@ -106,7 +106,7 @@ Run `radiance --help` for the complete schema. Most commonly used keys:
 | Key | Default | Purpose |
 |---|---|---|
 | `cards` | `all` | `all` or card index list `[0, 1]` |
-| `gpu-headroom-mib` | `96` | VRAM left free per card (mutually exclusive with `gpu-memory-mib`); `auto` uses a 512 MiB floor and lets a single-model expert slab grow into free VRAM |
+| `gpu-headroom-mib` | `96` | VRAM left free per card (mutually exclusive with `gpu-memory-mib`) |
 | `gpu-memory-mib` | auto | Fixed VRAM budget per card |
 | `host-mib` / `host-headroom-mib` | auto / `4096` | Pinned host RAM cap or reserve left for OS |
 | `host-floor-mib` | `8192` | Host RAM a fleet of more than one model keeps free beside what it pins (`2048` or more; lowering it risks a host that stops responding while models swap) |
@@ -146,7 +146,6 @@ Run `radiance --help` for the complete schema. Most commonly used keys:
 | `spec-ngram` / `spec-ngram-max` | `0` | Prompt-lookup n-gram drafting |
 | `prefix-cache-mib` | auto | Host RAM budget for evicted prefix-cache blocks & checkpoints |
 | `prefix-cache-save` | off | File the host tier and checkpoints are written to on a graceful stop and loaded from (then deleted) at the next start; raise the stop timeout to cover the write |
-| `prefix-cache-media-skip` | `true` | Skip the media encoder for rows a prefix-cache hit already covers (false always encodes, for debugging) |
 | `checkpoint-interval` | `2048` | Token interval between linear-attention state checkpoints |
 | `sched-policy` / `sched-max-wait-ms` | `latency` / `120000` | Request admission order (`latency` FIFO or `throughput` least-remaining-prefill first) and max wait before aging |
 | `kv-resident` / `kv-host-tokens` | off | Host-authoritative KV streaming bounds ([`docs/KV-STREAMING.md`](KV-STREAMING.md)) |

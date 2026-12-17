@@ -497,7 +497,7 @@ CacheHit PrefixCache::lookup(const std::vector<int32_t>& tokens,
 
 CacheHit PrefixCache::probe_hit(const std::vector<int32_t>& tokens,
                                 const std::vector<MMContentKey>& mm,
-                                const HitCap* cap, bool include_host) const {
+                                const HitCap* cap) const {
     CacheHit hit;
     if (!enabled_ || tokens.empty()) return hit;
 
@@ -510,14 +510,7 @@ CacheHit PrefixCache::probe_hit(const std::vector<int32_t>& tokens,
     for (; matched < n_full; ++matched) {
         auto it = map_.find(hs[(size_t)matched]);
         if (it == map_.end()) { departed = true; break; }
-        if (!it->second.in_lru) {
-            /* A host-only entry is still a hit for a read-only coverage probe: restore() would
-             * bring it back before lookup() in admission. Keep it out of the default probe, whose
-             * callers act on VRAM-resident chains. */
-            if (!include_host || !tiers_ || !tiers_->host_on() ||
-                !tiers_->resident_off_device(hs[(size_t)matched]))
-                break;
-        }
+        if (!it->second.in_lru) break;
         if (!same_tokens(it->second, tokens.data() + matched * block_size_)) break;
         last_entry = &it->second;
     }
@@ -1802,24 +1795,10 @@ void PrefixCache::release(uint64_t req) {
 
 /* ------------------------------------------------------------------ expiry */
 
-int64_t PrefixCache::expire(uint64_t now_ns, uint64_t ttl_ns, bool keep_last, bool* stopped) {
-    if (stopped) *stopped = false;
+int64_t PrefixCache::expire(uint64_t now_ns, uint64_t ttl_ns) {
     if (!enabled_ || ttl_ns == 0 || now_ns <= ttl_ns) return 0;
     const uint64_t cutoff = now_ns - ttl_ns;
     int64_t n = 0;
-    /* The last conversation is the unit to preserve: a lone surviving block is not a usable
-     * conversation and cannot be saved. Stop before this entry would leave no session row. */
-    auto keep_last_cache = [&](const BlockHash& h) {
-        if (!keep_last) return false;
-        if (tiers_) {
-            const int64_t sessions = tiers_->session_count();
-            if (sessions > 0) {
-                if (sessions <= 1) return true;
-                return sessions - tiers_->sessions_at_root(h) < 1;
-            }
-        }
-        return map_.size() == 1;
-    };
 
     /* ---- in VRAM: the LRU is in clock order, so stop at the first entry kept. A block a running
      * sequence also holds stays allocated; that sequence republishes it when it ends. */
@@ -1829,12 +1808,6 @@ int64_t PrefixCache::expire(uint64_t now_ns, uint64_t ttl_ns, bool keep_last, bo
         if (it == map_.end()) { lru_.pop_front(); continue; }
         Entry& e = it->second;
         if (e.used_ns >= cutoff) break;
-        if (keep_last_cache(h)) {
-            if (stopped) *stopped = true;
-            stats_.expired += n;
-            if (n > 0) dead_pending_ = true;
-            return n;
-        }
         lru_.pop_front();
         e.in_lru = false;
         release_blocks(e);
@@ -1850,15 +1823,9 @@ int64_t PrefixCache::expire(uint64_t now_ns, uint64_t ttl_ns, bool keep_last, bo
         std::vector<BlockHash> keys;
         tiers_->expired(cutoff, (size_t)-1, &keys);
         for (const BlockHash& h : keys) {
-            auto it = map_.find(h);
-            if (it == map_.end() || it->second.in_lru) { tiers_->forget(h); continue; }
-            if (keep_last_cache(h)) {
-                if (stopped) *stopped = true;
-                stats_.expired += n;
-                if (n > 0) dead_pending_ = true;
-                return n;
-            }
             tiers_->forget(h);
+            auto it = map_.find(h);
+            if (it == map_.end() || it->second.in_lru) continue;
             map_.erase(it);
             ++stats_.drop[kDropHost][kDropTtl];
             ++n;

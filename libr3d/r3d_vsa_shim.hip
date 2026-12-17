@@ -8,6 +8,7 @@
  */
 #include <hip/hip_runtime.h>
 #include <cstdint>
+#include "r3d_vsa_fp8.h"
 
 typedef __bf16   r3d_vsa_v8bf __attribute__((ext_vector_type(8)));
 typedef __bf16   r3d_vsa_v16bf __attribute__((ext_vector_type(16)));
@@ -23,20 +24,27 @@ typedef short    r3d_vsa_v8s __attribute__((ext_vector_type(8)));
  * 8x8 halfword transpose (the same fallback the R3D baseline uses). */
 __device__ __forceinline__ r3d_vsa_v8s
 r3d_vsa_load_tr_b128(const __attribute__((address_space(1))) r3d_vsa_v8s* p) {
-    r3d_vsa_v8s own;
-    __builtin_memcpy(&own, (const void*)p, sizeof(own));
-    union { r3d_vsa_v8s f; uint32_t u[4]; } in;
-    in.f = own;
+    const uint4 v = *(const uint4*)p;
+    const uint32_t w[4] = {v.x, v.y, v.z, v.w};
     const int lane = (int)(threadIdx.x & 31u);
-    const int j = lane & 7;
-    const int base = lane & ~7;
-    r3d_vsa_v8s out;
+    const int base = lane & ~7, i = lane & 7;
+    uint32_t o[4] = {0, 0, 0, 0};
+    /* A shuffle returns the value the SOURCE lane passed, so fetch all four
+     * of the source lane's dwords and select this lane's element afterwards. */
 #pragma unroll
-    for (int e = 0; e < 8; ++e) {
-        const uint32_t src = __shfl_sync(0xffffffffffffffffull, in.u[j >> 1], base + e, 32);
-        out[e] = (short)((src >> (16 * (j & 1))) & 0xffffu);
+    for (int j = 0; j < 8; ++j) {
+        const uint32_t d0 = (uint32_t)__shfl((int)w[0], base + j, 32);
+        const uint32_t d1 = (uint32_t)__shfl((int)w[1], base + j, 32);
+        const uint32_t d2 = (uint32_t)__shfl((int)w[2], base + j, 32);
+        const uint32_t d3 = (uint32_t)__shfl((int)w[3], base + j, 32);
+        const int d = i >> 1;
+        const uint32_t wd = d == 0 ? d0 : d == 1 ? d1 : d == 2 ? d2 : d3;
+        const uint32_t e = (i & 1) ? (wd >> 16) : (wd & 0xffffu);
+        o[j >> 1] |= e << (16 * (j & 1));
     }
-    return out;
+    r3d_vsa_v8s r;
+    __builtin_memcpy(&r, o, sizeof(o));
+    return r;
 }
 
 __device__ __forceinline__ uint32_t r3d_vsa_peer32(uint32_t v) {
@@ -53,42 +61,6 @@ __device__ __forceinline__ float r3d_vsa_peerf(float v) {
 union r3d_vsa_u16b { uint32_t u[8]; r3d_vsa_v16bf f; };
 union r3d_vsa_u16hf { uint32_t u[8]; r3d_vsa_v16hf f; };
 
-__device__ __forceinline__ float r3d_vsa_e4m3(uint32_t b) {
-    const uint32_t sign = (b & 0x80u) << 24;
-    const uint32_t ex = (b >> 3) & 0x0fu;
-    const uint32_t mn = b & 0x07u;
-    const float nrm = __uint_as_float(((ex + 120u) << 23) | (mn << 20));
-    const float sub = (float)mn * (1.0f / 512.0f);
-    return __uint_as_float(__float_as_uint(ex ? nrm : sub) | sign);
-}
-
-__device__ __forceinline__ uint32_t r3d_vsa_e4m3_pack(float f) {
-    const uint32_t u = __builtin_bit_cast(uint32_t, f);
-    const uint32_t s = (u >> 24) & 0x80u;
-    const uint32_t a = u & 0x7fffffffu;
-    if (a > 0x7f800000u) return s | 0x7fu;
-    if (a >= 0x43e00000u) return s | 0x7eu;
-    const int e = (int)(a >> 23) - 127;
-    uint32_t m = a & 0x7fffffu;
-    if (e < -10) return s;
-    if (e < -6) {
-        const int sh = -6 - e + 20;
-        m |= 0x800000u;
-        const uint32_t lo = m & ((1u << sh) - 1u);
-        uint32_t q = m >> sh;
-        const uint32_t half = 1u << (sh - 1);
-        if (lo > half || (lo == half && (q & 1u))) ++q;
-        return s | q;
-    }
-    uint32_t q = m >> 20;
-    const uint32_t lo = m & 0xfffffu;
-    if (lo > 0x80000u || (lo == 0x80000u && (q & 1u))) ++q;
-    int ee = e + 7;
-    if (q == 0x8u) { q = 0; ++ee; }
-    if (ee > 15 || (ee == 15 && q >= 7u)) return s | 0x7eu;
-    return s | ((uint32_t)ee << 3) | q;
-}
-
 __device__ __forceinline__ int r3d_vsa_pk_fp8(float lo, float hi, int old, bool word_sel) {
     const uint32_t pair = r3d_vsa_e4m3_pack(lo) | (r3d_vsa_e4m3_pack(hi) << 8);
     const uint32_t o = (uint32_t)old;
@@ -98,16 +70,23 @@ __device__ __forceinline__ int r3d_vsa_pk_fp8(float lo, float hi, int old, bool 
 __device__ __forceinline__ void r3d_vsa_map_out(r3d_vsa_v8f d, r3d_vsa_v8f c,
                                                 r3d_vsa_v8f& o) {
     const int lane = (int)(threadIdx.x & 31u);
+    /* ds_bpermute is a wave operation: every lane must execute it.  Read the
+     * peers before the lane-half branch; a peer read from an inactive half
+     * returns zero. */
+    const r3d_vsa_v8f p = {r3d_vsa_peerf(d[0]), r3d_vsa_peerf(d[1]),
+                           r3d_vsa_peerf(d[2]), r3d_vsa_peerf(d[3]),
+                           r3d_vsa_peerf(d[4]), r3d_vsa_peerf(d[5]),
+                           r3d_vsa_peerf(d[6]), r3d_vsa_peerf(d[7])};
     if (lane < 16) {
-        o[0] = d[0]; o[1] = r3d_vsa_peerf(d[0]);
-        o[2] = d[1]; o[3] = r3d_vsa_peerf(d[1]);
-        o[4] = d[2]; o[5] = r3d_vsa_peerf(d[2]);
-        o[6] = d[3]; o[7] = r3d_vsa_peerf(d[3]);
+        o[0] = d[0]; o[1] = p[0];
+        o[2] = d[1]; o[3] = p[1];
+        o[4] = d[2]; o[5] = p[2];
+        o[6] = d[3]; o[7] = p[3];
     } else {
-        o[0] = d[4]; o[1] = r3d_vsa_peerf(d[4]);
-        o[2] = d[5]; o[3] = r3d_vsa_peerf(d[5]);
-        o[4] = d[6]; o[5] = r3d_vsa_peerf(d[6]);
-        o[6] = d[7]; o[7] = r3d_vsa_peerf(d[7]);
+        o[0] = p[4]; o[1] = d[4];
+        o[2] = p[5]; o[3] = d[5];
+        o[4] = p[6]; o[5] = d[6];
+        o[6] = p[7]; o[7] = d[7];
     }
 #pragma unroll
     for (int e = 0; e < 8; ++e) o[e] += c[e];
@@ -144,25 +123,31 @@ __device__ __forceinline__ r3d_vsa_v8f r3d_vsa_wmma_bf16(r3d_vsa_v8bf a, r3d_vsa
 __device__ __forceinline__ r3d_vsa_v8i r3d_vsa_wmma_i8(bool, r3d_vsa_v2i a, bool,
                                                        r3d_vsa_v2i b, r3d_vsa_v8i c, bool) {
     const int lane = (int)(threadIdx.x & 31u);
+    const int pa0 = r3d_vsa_peeri(a[0]), pa1 = r3d_vsa_peeri(a[1]);
+    const int pb0 = r3d_vsa_peeri(b[0]), pb1 = r3d_vsa_peeri(b[1]);
     const r3d_vsa_v4i af = (lane < 16)
-        ? (r3d_vsa_v4i){a[0], a[1], r3d_vsa_peeri(a[0]), r3d_vsa_peeri(a[1])}
-        : (r3d_vsa_v4i){r3d_vsa_peeri(a[0]), r3d_vsa_peeri(a[1]), a[0], a[1]};
+        ? (r3d_vsa_v4i){a[0], a[1], pa0, pa1}
+        : (r3d_vsa_v4i){pa0, pa1, a[0], a[1]};
     const r3d_vsa_v4i bf = (lane < 16)
-        ? (r3d_vsa_v4i){b[0], b[1], r3d_vsa_peeri(b[0]), r3d_vsa_peeri(b[1])}
-        : (r3d_vsa_v4i){r3d_vsa_peeri(b[0]), r3d_vsa_peeri(b[1]), b[0], b[1]};
+        ? (r3d_vsa_v4i){b[0], b[1], pb0, pb1}
+        : (r3d_vsa_v4i){pb0, pb1, b[0], b[1]};
     const r3d_vsa_v8i zero = (r3d_vsa_v8i){0, 0, 0, 0, 0, 0, 0, 0};
     const r3d_vsa_v8i d = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(true, af, true, bf, zero, false);
+    const r3d_vsa_v8i p = {r3d_vsa_peeri(d[0]), r3d_vsa_peeri(d[1]),
+                           r3d_vsa_peeri(d[2]), r3d_vsa_peeri(d[3]),
+                           r3d_vsa_peeri(d[4]), r3d_vsa_peeri(d[5]),
+                           r3d_vsa_peeri(d[6]), r3d_vsa_peeri(d[7])};
     r3d_vsa_v8i o;
     if (lane < 16) {
-        o[0] = d[0]; o[1] = r3d_vsa_peeri(d[0]);
-        o[2] = d[1]; o[3] = r3d_vsa_peeri(d[1]);
-        o[4] = d[2]; o[5] = r3d_vsa_peeri(d[2]);
-        o[6] = d[3]; o[7] = r3d_vsa_peeri(d[3]);
+        o[0] = d[0]; o[1] = p[0];
+        o[2] = d[1]; o[3] = p[1];
+        o[4] = d[2]; o[5] = p[2];
+        o[6] = d[3]; o[7] = p[3];
     } else {
-        o[0] = d[4]; o[1] = r3d_vsa_peeri(d[4]);
-        o[2] = d[5]; o[3] = r3d_vsa_peeri(d[5]);
-        o[4] = d[6]; o[5] = r3d_vsa_peeri(d[6]);
-        o[6] = d[7]; o[7] = r3d_vsa_peeri(d[7]);
+        o[0] = p[4]; o[1] = d[4];
+        o[2] = p[5]; o[3] = d[5];
+        o[4] = p[6]; o[5] = d[6];
+        o[6] = p[7]; o[7] = d[7];
     }
 #pragma unroll
     for (int e = 0; e < 8; ++e) o[e] += c[e];

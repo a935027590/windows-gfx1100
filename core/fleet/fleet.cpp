@@ -496,9 +496,8 @@ private:
 
     /* What a model is doing, at most one thing at a time, so no other work on it starts meanwhile.
      * kEvict: it leaves or gives room (its ttl ran out, an admin park, or another worker taking
-     * room from it). kUnloadIdle: --prefix-cache-ttl-stop reached; a one-model process exits after
-     * the graceful unload rather than keeping an empty listener. */
-    enum Op { kIdle = 0, kLoad, kRestore, kEvict, kUnload, kUnloadIdle, kFill, kYield };
+     * room from it). */
+    enum Op { kIdle = 0, kLoad, kRestore, kEvict, kUnload, kFill, kYield };
     enum Cancel { kCancelNone, kCancelUnwanted, kCancelStopped, kCancelAlways };
 
     struct Model {
@@ -617,8 +616,6 @@ private:
     void   promote_tick();
     /* An idle model makes way for a busy tiered model's experts (§6.7). */
     void   xflex_tick();
-    /* Single-model auto headroom: give expert flex back when the card's free memory drops. */
-    void   auto_headroom_tick();
     /* Tells the Front which pool members have room (§8.5): room_beside_busy for each. */
     void   pool_tick();
     /* Whether `m`, not serving, could come onto its cards now without a busy model leaving: the
@@ -760,9 +757,6 @@ private:
     std::vector<Resident> residents(const Model* except);
     void   reap();
     void   ttl_tick();
-    /* --prefix-cache-ttl-stop: unload an idle model at its prefix-cache TTL instead of letting
-     * the engine expire the cached conversations. */
-    void   prefix_ttl_tick();
     /* Why reload would refuse `text` as the fleet's file, or empty with it parsed into *out;
      * `origin` names the text in messages. Changes nothing: reload acts on it and
      * POST /admin/reload/check answers with it. */
@@ -837,7 +831,6 @@ private:
     std::string             warming_;     /* the one loading now, under mu_ */
     std::atomic<uint64_t>   fill_wait_ns_{ 0 };   /* no host fill before this (rad_mono_ns) */
     uint64_t                xflex_ns_ = 0;        /* xflex_tick's last pass */
-    uint64_t                auto_headroom_ns_ = 0; /* auto_headroom_tick's last pass */
     uint64_t                pool_ns_ = 0;         /* pool_tick's last pass */
     int64_t                 warm_unloads_ = -1;   /* unloads when the warm-up began */
     int64_t           host_budget_ = 0;    /* memory.host-mib, or 75% of the host: all pinned memory */
@@ -2733,21 +2726,6 @@ bool Fleet::start_op(Model& m, int op) {
         if (op == kLoad) load_op(m);
         else if (op == kRestore) restore_op(m);
         else if (op == kEvict) park_op(m, "idle for its ttl");
-        else if (op == kUnloadIdle) {
-            const bool gone = unload(m, fc_.drain_timeout_ms,
-                                     "its prefix cache went unused for its ttl");
-            /* A one-model process leaves entirely, so the idle server gives its cards back and
-             * the launcher starts a fresh one on the next request. A multi-model process keeps
-             * serving the others; this model comes back on demand. */
-            if (gone && models_.size() == 1 && !g_stop.load() && !m.kept()) {
-                const server::Front::Activity a = front_.activity(m.entry.name);
-                if (a.leases == 0 && a.waiting == 0) {
-                    RAD_INFO("model %s: prefix cache idle; stopping the server (the next request "
-                             "loads it again)", m.entry.name.c_str());
-                    g_stop.store(true);
-                }
-            }
-        }
         else if (op == kFill) fill_op(m);
         else if (op == kYield) yield_op(m);
         std::unique_lock<std::mutex> lk(mu_);
@@ -3529,46 +3507,6 @@ void Fleet::xflex_tick() {
     }
 }
 
-/* Once a second for the single-model auto headroom: if the card's HIP free falls under the
- * configured floor (the auto headroom plus 256 MiB), ask the engine to give expert-flex backing
- * back until it is above the floor plus another 256 MiB. The engine's step loop performs the
- * recall between steps; growth itself is xflex_tick's job. This never touches the KV cache. */
-void Fleet::auto_headroom_tick() {
-    const uint64_t now = rad_mono_ns();
-    if (now - auto_headroom_ns_ < 1000000000ull) return;
-    auto_headroom_ns_ = now;
-    if (loads_in_flight_.load(std::memory_order_acquire) > 0) return;
-    for (auto& mp : models_) {
-        Model& m = *mp;
-        if (!m.entry.cfg.gpu_headroom_auto) continue;
-        std::shared_ptr<Engine> engine;
-        std::vector<int> cards;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            if (!m.engine || m.parked || !m.resident || m.op.load() != kIdle) continue;
-            engine = m.engine;
-            cards = m.cards;
-        }
-        if (!engine || cards.empty() || engine->expert_flex_bytes() <= 0) continue;
-        int64_t need = 0;
-        for (int c : cards) {
-            const int64_t head = headroom_on(c);
-            const int64_t low = head + ((int64_t)256 << 20);
-            const int64_t high = head + ((int64_t)512 << 20);
-            const int64_t free = free_on(c) - pending_on(c);
-            if (free < low) need = std::max(need, high - free);
-        }
-        if (need <= 0) continue;
-        const int64_t got = engine->flex_release(need, false, 100, /*kv=*/false);
-        if (got > 0)
-            RAD_INFO("model %s: auto headroom released %s of expert flex (card free asked for %s)",
-                     m.entry.name.c_str(), humanb(got).c_str(), humanb(need).c_str());
-        else if (got < 0 && got != RAD_E_STATE)
-            RAD_WARN("model %s: auto headroom release failed: %s", m.entry.name.c_str(),
-                     rad_strerror((int)got));
-    }
-}
-
 void Fleet::pool_tick() {
     const uint64_t now = rad_mono_ns();
     if (fc_.virtuals.empty() || now - pool_ns_ < 500ull * 1000 * 1000) return;
@@ -3727,57 +3665,6 @@ void Fleet::reap() {
             fail(m, "it stopped while serving (see the log)");
         }
         m.op.store(kIdle);
-    }
-}
-
-/* --prefix-cache-ttl-stop: normal TTL expiry still discards older conversations, but the engine
- * keeps the last cached conversation instead of expiring it and reports that here. The idle model is then
- * unloaded gracefully: unload() drains it, serve() writes --prefix-cache-save, and the next request
- * loads the model and its cache again. Every other expired entry still leaves as usual. A together
- * group leaves as one, as for the model ttl below; a kept (pinned or held) model and a parked one
- * stay. */
-void Fleet::prefix_ttl_tick() {
-    for (auto& mp : models_) {
-        std::unique_lock<std::recursive_mutex> room(room_mu_, std::try_to_lock);
-        if (!room.owns_lock()) return;
-        Model& m = *mp;
-        const Config& c = m.entry.cfg;
-        if (!c.prefix_cache_ttl_stop || c.prefix_cache_ttl <= 0 || c.prefix_cache_save.empty())
-            continue;
-        if (m.op.load() != kIdle || !m.engine || m.parked || m.kept()) continue;
-        if (!m.engine->prefix_ttl_stop_pending()) continue;
-        const server::Front::Activity a = front_.activity(m.entry.name);
-        if (a.leases > 0 || a.waiting > 0 || m.engine->background_jobs() > 0) continue;
-        /* A together group leaves as one: do not unload while a loaded partner is active, has no
-         * prefix-cache-ttl-stop of its own, or has not reached its own last-entry expiry. */
-        bool partner_kept = false;
-        for (const std::string& p : group_partners(m.entry.name, Group::Kind::Together)) {
-            Model* pm = find(p);
-            if (!pm || pm == &m) continue;
-            if (pm->op.load() != kIdle) { partner_kept = true; break; }
-            if (!pm->engine || pm->parked) continue;
-            if (pm->entry.pin) { partner_kept = true; break; }
-            const Config& pc = pm->entry.cfg;
-            if (!pc.prefix_cache_ttl_stop || pc.prefix_cache_ttl <= 0 ||
-                pc.prefix_cache_save.empty()) {
-                partner_kept = true;
-                break;
-            }
-            const server::Front::Activity pa = front_.activity(pm->entry.name);
-            if (pa.leases > 0 || pa.waiting > 0 ||
-                (pm->engine && pm->engine->background_jobs() > 0)) {
-                partner_kept = true;
-                break;
-            }
-            if (!pm->engine->prefix_ttl_stop_pending()) {
-                partner_kept = true;
-                break;
-            }
-        }
-        if (partner_kept) continue;
-        RAD_INFO("model %s: its last cached KV conversation would expire (prefix-cache-ttl): unloading it "
-                 "gracefully instead of discarding the last cache", m.entry.name.c_str());
-        (void)start_op(m, kUnloadIdle);
     }
 }
 
@@ -4776,7 +4663,6 @@ void Fleet::loop() {
                 m->spill.join();
         }
         reap();
-        prefix_ttl_tick();
         ttl_tick();
         /* A request for a warm model makes it an ordinary one. */
         for (auto& m : models_)
@@ -4788,7 +4674,6 @@ void Fleet::loop() {
         fill_tick();
         promote_tick();
         xflex_tick();
-        auto_headroom_tick();
         pool_tick();
     }
     std::deque<std::function<void(bool)>> leftover;

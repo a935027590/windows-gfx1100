@@ -1374,7 +1374,11 @@ constexpr int kR3dG8UnionR = 7;
 constexpr int kR3dG8UnionMinRows = 64;
 constexpr int kR3dG8UnionMaxSp = 520;
 constexpr int kR3dG8UnionHash = 4096;
-constexpr int kR3dG8UnionTile = R3DH_D_TILE;
+/* The union launch instantiates ATILE=32 (see r3d_g8_union_launch), so the
+ * plan's partial mask has to be padded and its merge context sized in 8-page
+ * units, not R3DH_D_TILE=16's 4-page units.  A 16-key padded plan leaves the
+ * last 16-key m-tile of a 32-key decode tile with an all-ones mask. */
+constexpr int kR3dG8UnionTile = 32;
 constexpr int kR3dG8UnionUp = (kR3dG8UnionR * kR3dG8UnionMaxSp + 7) & ~7;
 static_assert(kR3dG8UnionR * 8 <= 64, "a group's rows are one 64-row workgroup");
 static_assert(kR3dG8UnionR * kR3dG8UnionMaxSp < kR3dG8UnionHash,

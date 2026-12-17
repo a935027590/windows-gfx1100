@@ -124,6 +124,19 @@ if(TARGET libr3d)
   set_tests_properties(r3d_moe_iqr_catalogue PROPERTIES LABELS unit)
   add_test(NAME r3d_moe_iqr_gpu COMMAND r3d_moe_iqr_gpu $<TARGET_FILE:libr3d>)
   set_tests_properties(r3d_moe_iqr_gpu PROPERTIES LABELS gpu RESOURCE_LOCK card SKIP_RETURN_CODE 77)
+
+  # R3D-owned gfx11 WMMA adapters and QSA union prefill, compared on the card
+  # against libref (sink/VSA) or the same selections at the per-row pitch (union).
+  foreach(_t r3d_attn_kv_sink_device_test r3d_vsa_device_test r3d_qsa_union_device_test)
+    add_executable(${_t} ${_t}.cpp)
+    target_link_libraries(${_t} PRIVATE radiance::abi ${RAD_HIP_RUNTIME} ${CMAKE_DL_LIBS})
+    target_include_directories(${_t} PRIVATE ${CMAKE_SOURCE_DIR}/tests ${CMAKE_SOURCE_DIR}/abi)
+    target_compile_options(${_t} PRIVATE -ffp-contract=off)
+    add_dependencies(${_t} libr3d libref)
+    add_test(NAME ${_t}_card COMMAND ${_t} $<TARGET_FILE:libr3d> $<TARGET_FILE:libref>)
+    set_tests_properties(${_t}_card PROPERTIES LABELS gpu RESOURCE_LOCK card
+      SKIP_RETURN_CODE 77 TIMEOUT 600)
+  endforeach()
   # sample_topk's radix select against the pool pass it replaces: the decode shapes the engine
   # sends (M 1-2, 157184 logits, a 1024-wide candidate buffer) at the whole width and the narrow
   # top_k values, over random rows, exact ties across the k boundary, a NaN first element and
@@ -414,7 +427,7 @@ if(NOT RAD_HIP_FOUND)
   list(FILTER RAD_TESTS EXCLUDE REGEX "/deepseek41_hip_test\\.cpp$")
 endif()
 # A card test takes a plugin's path and is registered below, on the card only.
-list(FILTER RAD_TESTS EXCLUDE REGEX "/(sconv|cdna_lora|cdna_w4a8|cdna_moe_iqr|l2clip|posemb|r3d_iqr|r3dh_iqr_head|r2d_tile|v20_attn_dense|v20_iqr_prefill|v20_gemm_bias_bf16|v20_group256|v20_moe|v20_fp8|v20_mxfp4)_device_test\\.cpp$")
+list(FILTER RAD_TESTS EXCLUDE REGEX "/(sconv|cdna_lora|cdna_w4a8|cdna_moe_iqr|l2clip|posemb|r3d_iqr|r3dh_iqr_head|r2d_tile|v20_attn_dense|v20_iqr_prefill|v20_gemm_bias_bf16|v20_group256|v20_moe|v20_fp8|v20_mxfp4|r3d_attn_kv_sink|r3d_vsa|r3d_qsa_union)_device_test\\.cpp$")
 # CMake initializes HIP_ARCHITECTURES from CMAKE_HIP_ARCHITECTURES even on host-only targets when
 # HIP is enabled; query spechub's own compile definition so non-gfx11/gfx12 builds stay host-only.
 set(_spechub_with_device OFF)

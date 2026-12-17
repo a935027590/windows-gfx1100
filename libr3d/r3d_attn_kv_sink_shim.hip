@@ -51,17 +51,22 @@ __device__ __forceinline__ r3d_kv_v8f r3d_kv_wmma_bf16(r3d_kv_v8s a, r3d_kv_v8s 
     }
     const r3d_kv_v8f zero = (r3d_kv_v8f){0, 0, 0, 0, 0, 0, 0, 0};
     const r3d_kv_v8f d = __builtin_amdgcn_wmma_f32_16x16x16_bf16_w32(ua.f, ub.f, zero);
+    /* ds_bpermute is a wave operation; read all peers before the lane-half branch. */
+    const r3d_kv_v8f p = {r3d_kv_peerf(d[0]), r3d_kv_peerf(d[1]),
+                          r3d_kv_peerf(d[2]), r3d_kv_peerf(d[3]),
+                          r3d_kv_peerf(d[4]), r3d_kv_peerf(d[5]),
+                          r3d_kv_peerf(d[6]), r3d_kv_peerf(d[7])};
     r3d_kv_v8f o;
     if (lane < 16) {
-        o[0] = d[0]; o[1] = r3d_kv_peerf(d[0]);
-        o[2] = d[1]; o[3] = r3d_kv_peerf(d[1]);
-        o[4] = d[2]; o[5] = r3d_kv_peerf(d[2]);
-        o[6] = d[3]; o[7] = r3d_kv_peerf(d[3]);
+        o[0] = d[0]; o[1] = p[0];
+        o[2] = d[1]; o[3] = p[1];
+        o[4] = d[2]; o[5] = p[2];
+        o[6] = d[3]; o[7] = p[3];
     } else {
-        o[0] = d[4]; o[1] = r3d_kv_peerf(d[4]);
-        o[2] = d[5]; o[3] = r3d_kv_peerf(d[5]);
-        o[4] = d[6]; o[5] = r3d_kv_peerf(d[6]);
-        o[6] = d[7]; o[7] = r3d_kv_peerf(d[7]);
+        o[0] = p[4]; o[1] = d[4];
+        o[2] = p[5]; o[3] = d[5];
+        o[4] = p[6]; o[5] = d[6];
+        o[6] = p[7]; o[7] = d[7];
     }
 #pragma unroll
     for (int e = 0; e < 8; ++e) o[e] += c[e];
@@ -91,17 +96,21 @@ __device__ __forceinline__ r3d_kv_v8f r3d_kv_wmma_f16(r3d_kv_v8h a, r3d_kv_v8h b
     }
     const r3d_kv_v8f zero = (r3d_kv_v8f){0, 0, 0, 0, 0, 0, 0, 0};
     const r3d_kv_v8f d = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(ua.f, ub.f, zero);
+    const r3d_kv_v8f p = {r3d_kv_peerf(d[0]), r3d_kv_peerf(d[1]),
+                          r3d_kv_peerf(d[2]), r3d_kv_peerf(d[3]),
+                          r3d_kv_peerf(d[4]), r3d_kv_peerf(d[5]),
+                          r3d_kv_peerf(d[6]), r3d_kv_peerf(d[7])};
     r3d_kv_v8f o;
     if (lane < 16) {
-        o[0] = d[0]; o[1] = r3d_kv_peerf(d[0]);
-        o[2] = d[1]; o[3] = r3d_kv_peerf(d[1]);
-        o[4] = d[2]; o[5] = r3d_kv_peerf(d[2]);
-        o[6] = d[3]; o[7] = r3d_kv_peerf(d[3]);
+        o[0] = d[0]; o[1] = p[0];
+        o[2] = d[1]; o[3] = p[1];
+        o[4] = d[2]; o[5] = p[2];
+        o[6] = d[3]; o[7] = p[3];
     } else {
-        o[0] = d[4]; o[1] = r3d_kv_peerf(d[4]);
-        o[2] = d[5]; o[3] = r3d_kv_peerf(d[5]);
-        o[4] = d[6]; o[5] = r3d_kv_peerf(d[6]);
-        o[6] = d[7]; o[7] = r3d_kv_peerf(d[7]);
+        o[0] = p[4]; o[1] = d[4];
+        o[2] = p[5]; o[3] = d[5];
+        o[4] = p[6]; o[5] = d[6];
+        o[6] = p[7]; o[7] = d[7];
     }
 #pragma unroll
     for (int e = 0; e < 8; ++e) o[e] += c[e];

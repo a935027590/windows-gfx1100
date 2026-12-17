@@ -1407,9 +1407,6 @@ struct Config {
     int64_t vram_weights_mib = 0;
     int64_t vram_kv_mib = 0;
     int64_t gpu_headroom_mib = 96;     /* --gpu-headroom-mib, left unclaimed on every card */
-    /* --gpu-headroom-mib auto: use 512 MiB as the floor and let single-model expert flex grow
-     * into free VRAM, shrinking it back when other processes need the room. */
-    bool gpu_headroom_auto = false;
     /* memory.card-headroom-mib, by card index: what that card keeps free in place of
      * gpu_headroom_mib (a card that drives a display). Set by the fleet; no flag sets it. */
     std::map<int, int64_t> card_headroom_mib;
@@ -1665,18 +1662,10 @@ struct Config {
     /* Seconds an unused conversation is kept in any tier (VRAM, host memory, its snapshots). 0
      * keeps everything until the memory is needed. */
     int64_t prefix_cache_ttl = 3600;
-    /* Older expired conversations are discarded as usual; when the last cached conversation would
-     * be discarded by the prefix-cache TTL, the idle model is unloaded gracefully instead (draining
-     * it and saving with --prefix-cache-save), so the next request loads the cache back. Off by
-     * default. Needs --prefix-cache-save and a --prefix-cache-ttl above 0. */
-    bool    prefix_cache_ttl_stop = false;
     /* A file the host tier and the snapshot store are written to at a graceful stop and read back
      * from (then unlinked) at the next start, so a restart keeps the cache. Empty is off. Nothing
      * touches it while the server runs (PrefixCache::save). */
     std::string prefix_cache_save;
-    /* Skip the media encoder for rows a prefix-cache hit already covers. On by default; false
-     * always runs the encoder, for debugging a media/prefix-cache interaction. */
-    bool prefix_cache_media_skip = true;
 
     /* Disaggregated prefill (docs/DISAGG.md): two engines of one model on disjoint cards, one
      * computing prompts and one generating, the computed prefix crossing in pinned host memory.

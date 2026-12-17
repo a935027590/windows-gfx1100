@@ -360,23 +360,6 @@ TEST(the_prefix_cache_disk_flags_are_gone_and_the_host_size_was_renamed) {
     CHECK_EQ(parse({ "--prefix-cache-ttl", "1h" }, &h), RAD_E_INVAL);
 }
 
-TEST(prefix_cache_ttl_stop_needs_a_save_file_and_a_ttl) {
-    Config no_save;
-    CHECK_EQ(parse({ "--prefix-cache-ttl-stop", "true" }, &no_save), RAD_E_INVAL);
-    Config no_ttl;
-    CHECK_EQ(parse({ "--prefix-cache-ttl-stop", "true", "--prefix-cache-save", "/c.pcs",
-                     "--prefix-cache-ttl", "0" }, &no_ttl), RAD_E_INVAL);
-    Config ok;
-    CHECK_EQ(parse({ "--prefix-cache-ttl-stop", "true", "--prefix-cache-save", "/c.pcs",
-                     "--prefix-cache-ttl", "60" }, &ok), RAD_OK);
-    CHECK(ok.prefix_cache_ttl_stop);
-    CHECK_EQ(ok.prefix_cache_ttl, 60ll);
-    Config off;
-    CHECK_EQ(parse({ "--prefix-cache-ttl-stop", "false", "--prefix-cache-save", "/c.pcs" }, &off),
-             RAD_OK);
-    CHECK(!off.prefix_cache_ttl_stop);
-}
-
 TEST(the_sizes_and_counts_reach_the_fields_they_name) {
     Config c;
     CHECK_EQ(parse({ "--tp", "2",
@@ -759,7 +742,6 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--vision-tower-placement", { "ram" } }, { "--ngram-placement", { "disk" } },
         { "--debug-draft-oracle", { "/o.txt", "--spec-ngram", "4" } },
         { "--prefix-cache-mib", { "256" } }, { "--prefix-cache-ttl", { "60" } },
-        { "--prefix-cache-ttl-stop", { "true", "--prefix-cache-save", "/c.pcs" } },
         { "--prefix-cache-save", { "/c.pcs" } },
         { "--handoff-pool-mib", { "512" } }, { "--handoff-p2p-mib", { "512" } },
         { "--handoff-min-tokens", { "2048" } },
@@ -2089,21 +2071,6 @@ TEST(gpu_headroom_parses_under_both_spellings) {
     CHECK_EQ(b.gpu_headroom_mib, 256ll);
     CHECK_EQ(parse({}, &d), RAD_OK);
     CHECK_EQ(d.gpu_headroom_mib, 96ll);
-}
-
-TEST(gpu_headroom_auto_parses_and_uses_a_512_mib_floor) {
-    Config a, b, c;
-    CHECK_EQ(parse({ "--gpu-headroom-mib", "auto" }, &a), RAD_OK);
-    CHECK(a.gpu_headroom_auto);
-    CHECK_EQ(a.gpu_headroom_mib, 512ll);
-    CHECK_EQ(parse({ "--gpu-headroom", "auto" }, &b), RAD_OK);
-    CHECK(b.gpu_headroom_auto);
-    CHECK_EQ(b.gpu_headroom_mib, 512ll);
-    CHECK_EQ(parse({ "--gpu-headroom-mib", "auto", "--gpu-memory-mib", "28000" }, &c), RAD_E_INVAL);
-    Config d;
-    CHECK_EQ(parse({ "--gpu-headroom-mib", "256" }, &d), RAD_OK);
-    CHECK(!d.gpu_headroom_auto);
-    CHECK_EQ(d.gpu_headroom_mib, 256ll);
 }
 
 /* --gpu-memory-mib is the inverse of --gpu-headroom-mib; they cannot be combined. The default
